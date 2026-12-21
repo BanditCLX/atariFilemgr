@@ -578,6 +578,13 @@ final class GEMDOSFilesystem {
             let byteInSector = absoluteByte % bytesPerSector
 
             if firstByte == 0xE5 {
+                // Skip unformatted 0xE5-filled slots and out-of-range/corrupt deleted entries
+                let slotBytes = data[offset ..< offset + GEMDOSDirectory.entrySize]
+                if slotBytes.allSatisfy({ $0 == 0xE5 }) { continue }
+                let maxCluster = effectiveClusterCount + 2
+                let maxFileSize = UInt32(max(image.geometry.totalBytes, 1))
+                guard startClust >= 2, Int(startClust) < maxCluster, fileSize <= maxFileSize else { continue }
+
                 // Deleted entry!
                 // Read filename bytes, replacing the first byte with '_' (0x5F)
                 var nameBytes = data.readBytes(at: offset, count: 8)
@@ -646,21 +653,22 @@ final class GEMDOSFilesystem {
     /// Read contiguous clusters starting from `startCluster` for a deleted file of `fileSize`.
     func readDeletedFile(_ entry: GEMDOSEntry) throws -> Data {
         guard entry.isFile else { throw GEMDOSError.notAFile(entry.displayName) }
-        if entry.startCluster < 2 { return Data() }
+        guard !isNonDOSDisk else { return Data() }
+        let start = Int(entry.startCluster)
+        let total = effectiveClusterCount + 2 // cluster indices start at 2
+        guard start >= 2, start < total, clusterSize > 0 else { return Data() }
 
-        let clusterSize = self.clusterSize
-        let sectorsPerCluster = Int(bootSector.sectorsPerCluster)
-
-        let clustersNeeded = max(1, (Int(entry.fileSize) + clusterSize - 1) / clusterSize)
+        let sectorsPerCluster = bootSector.effectiveSectorsPerCluster
+        let totalSectors = image.geometry.totalSectors
+        let maxAvailable = total - start
+        let needed = max(1, (Int(entry.fileSize) + clusterSize - 1) / clusterSize)
+        let count = min(maxAvailable, needed)
 
         var result = Data()
-        let total = bootSector.clusterCount + 2 // cluster indices start at 2
-        for i in 0 ..< clustersNeeded {
-            let cluster = entry.startCluster + UInt16(i)
-            // Safety check: is cluster number valid?
-            guard cluster < total else { break }
-
+        for i in 0 ..< count {
+            let cluster = UInt16(start + i)
             let firstSector = fat.firstSector(of: cluster)
+            guard firstSector >= 0 && firstSector + sectorsPerCluster <= totalSectors else { break }
             for s in firstSector ..< firstSector + sectorsPerCluster {
                 result.append(try image.readSector(s))
             }
@@ -689,10 +697,14 @@ final class GEMDOSFilesystem {
     /// Get the list of clusters occupied by a file (active or deleted).
     func getClusterChain(for entry: GEMDOSEntry, isDeleted: Bool) -> [UInt16] {
         if isDeleted {
-            if entry.startCluster < 2 { return [] }
-            let clustersNeeded = max(1, (Int(entry.fileSize) + clusterSize - 1) / clusterSize)
-            let total = bootSector.clusterCount + 2
-            return (0 ..< clustersNeeded).map { entry.startCluster + UInt16($0) }.filter { Int($0) < total }
+            guard !isNonDOSDisk else { return [] }
+            let start = Int(entry.startCluster)
+            let total = effectiveClusterCount + 2
+            guard start >= 2, start < total, clusterSize > 0 else { return [] }
+            let maxAvailable = total - start
+            let needed = max(1, (Int(entry.fileSize) + clusterSize - 1) / clusterSize)
+            let count = min(maxAvailable, needed)
+            return (0 ..< count).map { UInt16(start + $0) }
         } else {
             return fat.clusterChain(startingAt: entry.startCluster)
         }
