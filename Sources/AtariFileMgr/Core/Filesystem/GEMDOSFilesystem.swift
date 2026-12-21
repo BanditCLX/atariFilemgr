@@ -20,6 +20,14 @@ final class GEMDOSFilesystem {
     let image: any DiskImage
     private(set) var bootSector: BootSector
     private var fat: FAT12
+    private(set) var isNonDOSDisk: Bool = false
+
+    var effectiveClusterCount: Int {
+        let physSectors = image.geometry.totalSectors
+        let spc = bootSector.effectiveSectorsPerCluster
+        let physClusters = max(0, (physSectors - bootSector.firstDataSector) / spc)
+        return min(bootSector.clusterCount, physClusters, 4084)
+    }
 
     // MARK: - Init & Mount
 
@@ -30,43 +38,93 @@ final class GEMDOSFilesystem {
         let bootData = try image.readSector(0)
         self.bootSector = try BootSector.parse(from: bootData)
 
-        // Read first FAT
-        let fatStart = bootSector.fatStartSector
+        let totalSectors = image.geometry.totalSectors
+        let fatStart = max(0, min(bootSector.fatStartSector, totalSectors))
+        let fatEnd = max(fatStart, min(fatStart + Int(bootSector.sectorsPerFAT), totalSectors))
+
+        // Read first FAT safely within physical bounds
         var fatBytes: [UInt8] = []
-        for s in fatStart ..< fatStart + Int(bootSector.sectorsPerFAT) {
-            let sector = try image.readSector(s)
-            fatBytes.append(contentsOf: sector)
+        if fatStart < fatEnd {
+            for s in fatStart ..< fatEnd {
+                let sector = try image.readSector(s)
+                fatBytes.append(contentsOf: sector)
+            }
         }
         self.fat = FAT12(bytes: fatBytes, bootSector: bootSector)
+
+        // Detect non-GEMDOS / custom-trackloader disks
+        let rootStart = bootSector.rootDirStartSector
+        let rootEnd = rootStart + bootSector.rootDirSectorCount
+        let bpbInvalid = !bootSector.hasValidBPB
+            || rootStart < 1
+            || rootEnd > totalSectors
+            || effectiveClusterCount <= 0
+
+        if bpbInvalid {
+            self.isNonDOSDisk = true
+        } else {
+            // Sanity-check root directory entries for raw binary garbage
+            var rootData = Data()
+            for s in rootStart ..< rootEnd {
+                rootData.append(try image.readSector(s))
+            }
+            let maxValidCluster = UInt16(effectiveClusterCount + 2)
+            let maxReasonableSize = UInt32(max(image.geometry.totalBytes * 2, 16 * 1024 * 1024))
+            var garbageEntries = 0
+            let count = rootData.count / GEMDOSDirectory.entrySize
+            for i in 0 ..< count {
+                let offset = i * GEMDOSDirectory.entrySize
+                let firstByte = rootData.readUInt8(at: offset)
+                if firstByte == 0x00 { break }
+                if firstByte == 0xE5 { continue }
+
+                let attr = rootData.readUInt8(at: offset + 11)
+                let attributes = FileAttributes(rawValue: attr)
+                if attributes.isVolumeLabel && !attributes.isDirectory { continue }
+
+                let startCluster = rootData.readUInt16LE(at: offset + 26)
+                let fileSize = rootData.readUInt32LE(at: offset + 28)
+                let hasControlChars = (0..<11).contains { rootData[offset + $0] < 0x20 }
+                if hasControlChars && (fileSize > maxReasonableSize || startCluster >= maxValidCluster) {
+                    garbageEntries += 1
+                }
+            }
+            self.isNonDOSDisk = garbageEntries > 0
+        }
     }
 
     // MARK: - Disk Info
 
     var totalBytes: Int    { image.geometry.totalBytes }
-    var freeBytes: Int     { fat.freeBytesAvailable }
+    var freeBytes: Int     { isNonDOSDisk ? 0 : fat.freeBytesAvailable }
     var usedBytes: Int     { totalBytes - freeBytes }
-    var clusterSize: Int   { Int(bootSector.sectorsPerCluster) * Int(bootSector.bytesPerSector) }
+    var clusterSize: Int   { bootSector.effectiveSectorsPerCluster * bootSector.effectiveBytesPerSector }
 
     // MARK: - Directory listing
 
     /// List all entries in the root directory.
     func listRootDirectory() throws -> [GEMDOSEntry] {
+        guard !isNonDOSDisk else { return [] }
+        let totalSectors = image.geometry.totalSectors
+        let start = max(0, min(bootSector.rootDirStartSector, totalSectors))
+        let end = max(start, min(bootSector.rootDirStartSector + bootSector.rootDirSectorCount, totalSectors))
         var data = Data()
-        for s in bootSector.rootDirStartSector ..< bootSector.rootDirStartSector + bootSector.rootDirSectorCount {
+        for s in start ..< end {
             data.append(try image.readSector(s))
         }
         return GEMDOSDirectory.parse(data: data,
-                                     startSector: bootSector.rootDirStartSector,
-                                     bytesPerSector: Int(bootSector.bytesPerSector))
+                                     startSector: start,
+                                     bytesPerSector: bootSector.effectiveBytesPerSector)
     }
 
     /// List entries in a subdirectory given its starting cluster.
     func listDirectory(cluster: UInt16) throws -> [GEMDOSEntry] {
+        guard !isNonDOSDisk, cluster >= 2, Int(cluster) < effectiveClusterCount + 2 else { return [] }
         let data = try readClusterChain(startCluster: cluster)
         let firstSector = fat.firstSector(of: cluster)
         return GEMDOSDirectory.parse(data: data,
                                      startSector: firstSector,
-                                     bytesPerSector: Int(bootSector.bytesPerSector))
+                                     bytesPerSector: bootSector.effectiveBytesPerSector)
             .filter { $0.displayName != "." && $0.displayName != ".." }
     }
 
@@ -244,15 +302,47 @@ final class GEMDOSFilesystem {
 
     // MARK: - Recursive helper
 
-    /// Recursively find all file entries in a directory.
+    /// Recursively find all file entries in a directory (with cycle and depth guards).
     func listAllFilesRecursively(inDirectoryCluster cluster: UInt16, currentPath: String = "") throws -> [(path: String, entry: GEMDOSEntry)] {
+        guard !isNonDOSDisk else { return [] }
+        var visited: Set<UInt16> = []
+        return try listAllFilesRecursively(inDirectoryCluster: cluster, currentPath: currentPath, visitedClusters: &visited, depth: 0)
+    }
+
+    private func listAllFilesRecursively(
+        inDirectoryCluster cluster: UInt16,
+        currentPath: String,
+        visitedClusters: inout Set<UInt16>,
+        depth: Int
+    ) throws -> [(path: String, entry: GEMDOSEntry)] {
+        guard depth < 32 else { return [] }
+        if cluster != 0 {
+            guard cluster >= 2,
+                  Int(cluster) < effectiveClusterCount + 2,
+                  visitedClusters.insert(cluster).inserted else {
+                return []
+            }
+        } else {
+            guard visitedClusters.insert(0).inserted else { return [] }
+        }
+
         let entries = try (cluster == 0 ? listRootDirectory() : listDirectory(cluster: cluster))
         var files: [(path: String, entry: GEMDOSEntry)] = []
+        let maxCluster = effectiveClusterCount + 2
+
         for entry in entries {
             let path = currentPath.isEmpty ? entry.displayName : "\(currentPath)/\(entry.displayName)"
             if entry.isDirectory {
-                if entry.displayName != "." && entry.displayName != ".." {
-                    files.append(contentsOf: try listAllFilesRecursively(inDirectoryCluster: entry.startCluster, currentPath: path))
+                if entry.displayName != "." && entry.displayName != "..",
+                   entry.startCluster >= 2,
+                   Int(entry.startCluster) < maxCluster,
+                   !visitedClusters.contains(entry.startCluster) {
+                    files.append(contentsOf: try listAllFilesRecursively(
+                        inDirectoryCluster: entry.startCluster,
+                        currentPath: path,
+                        visitedClusters: &visitedClusters,
+                        depth: depth + 1
+                    ))
                 }
             } else {
                 files.append((path, entry))
@@ -267,11 +357,12 @@ final class GEMDOSFilesystem {
     func readClusterChain(startCluster: UInt16) throws -> Data {
         let chain = fat.clusterChain(startingAt: startCluster)
         var result = Data()
-        let _ = Int(bootSector.bytesPerSector) // sectorSize used via readSector size
-        let sectorsPerCluster = Int(bootSector.sectorsPerCluster)
+        let sectorsPerCluster = bootSector.effectiveSectorsPerCluster
+        let totalSectors = image.geometry.totalSectors
 
         for cluster in chain {
             let firstSector = fat.firstSector(of: cluster)
+            guard firstSector >= 0 && firstSector + sectorsPerCluster <= totalSectors else { break }
             for s in firstSector ..< firstSector + sectorsPerCluster {
                 result.append(try image.readSector(s))
             }
@@ -419,27 +510,47 @@ final class GEMDOSFilesystem {
 
     /// Scan the root directory and active subdirectories recursively for deleted files.
     func listDeletedFiles() throws -> [(path: String, entry: GEMDOSEntry)] {
+        guard !isNonDOSDisk else { return [] }
         var deletedFiles: [(path: String, entry: GEMDOSEntry)] = []
-        try listDeletedFilesRecursively(inDirectoryCluster: 0, currentPath: "", results: &deletedFiles)
+        var visited: Set<UInt16> = []
+        try listDeletedFilesRecursively(inDirectoryCluster: 0, currentPath: "", results: &deletedFiles, visitedClusters: &visited, depth: 0)
         return deletedFiles
     }
 
-    private func listDeletedFilesRecursively(inDirectoryCluster cluster: UInt16, currentPath: String, results: inout [(path: String, entry: GEMDOSEntry)]) throws {
+    private func listDeletedFilesRecursively(
+        inDirectoryCluster cluster: UInt16,
+        currentPath: String,
+        results: inout [(path: String, entry: GEMDOSEntry)],
+        visitedClusters: inout Set<UInt16>,
+        depth: Int
+    ) throws {
+        guard !isNonDOSDisk, depth < 32 else { return }
+        if cluster != 0 {
+            guard cluster >= 2,
+                  Int(cluster) < effectiveClusterCount + 2,
+                  visitedClusters.insert(cluster).inserted else { return }
+        } else {
+            guard visitedClusters.insert(0).inserted else { return }
+        }
+
         let data: Data
         let startSector: Int
         if cluster == 0 {
+            let totalSectors = image.geometry.totalSectors
+            let start = max(0, min(bootSector.rootDirStartSector, totalSectors))
+            let end = max(start, min(bootSector.rootDirStartSector + bootSector.rootDirSectorCount, totalSectors))
             var rData = Data()
-            for s in bootSector.rootDirStartSector ..< bootSector.rootDirStartSector + bootSector.rootDirSectorCount {
+            for s in start ..< end {
                 rData.append(try image.readSector(s))
             }
             data = rData
-            startSector = bootSector.rootDirStartSector
+            startSector = start
         } else {
             data = try readClusterChain(startCluster: cluster)
             startSector = fat.firstSector(of: cluster)
         }
 
-        let bytesPerSector = Int(bootSector.bytesPerSector)
+        let bytesPerSector = bootSector.effectiveBytesPerSector
         let count = data.count / GEMDOSDirectory.entrySize
 
         var activeSubdirs: [GEMDOSEntry] = []
@@ -516,9 +627,19 @@ final class GEMDOSFilesystem {
         }
 
         // Recurse into active subdirectories
+        let maxCluster = effectiveClusterCount + 2
         for subdir in activeSubdirs {
+            guard subdir.startCluster >= 2,
+                  Int(subdir.startCluster) < maxCluster,
+                  !visitedClusters.contains(subdir.startCluster) else { continue }
             let path = currentPath.isEmpty ? subdir.displayName : "\(currentPath)/\(subdir.displayName)"
-            try listDeletedFilesRecursively(inDirectoryCluster: subdir.startCluster, currentPath: path, results: &results)
+            try listDeletedFilesRecursively(
+                inDirectoryCluster: subdir.startCluster,
+                currentPath: path,
+                results: &results,
+                visitedClusters: &visitedClusters,
+                depth: depth + 1
+            )
         }
     }
 

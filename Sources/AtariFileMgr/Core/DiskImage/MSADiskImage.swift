@@ -90,7 +90,10 @@ final class MSADiskImage: DiskImage {
         let startTrack      = Int(fileData.readUInt16BE(at: 6))
         let endTrack        = Int(fileData.readUInt16BE(at: 8))
         let sides           = sidesField + 1
-        let _ = endTrack - startTrack + 1  // tracks (used via endTrack + 1 below)
+
+        guard sectorsPerTrack > 0, sides >= 1, sides <= 2, startTrack <= endTrack, endTrack < 256 else {
+            throw DiskImageError.invalidFormat("Invalid MSA geometry (spt=\(sectorsPerTrack), sides=\(sides), tracks=\(startTrack)...\(endTrack))")
+        }
 
         let geo = DiskGeometry(tracks: endTrack + 1,
                                sides: sides,
@@ -128,6 +131,9 @@ final class MSADiskImage: DiskImage {
                 // Write decoded track into flat raw buffer
                 let firstLogical = geo.logical(track: trackIdx, side: side, sector: 1)
                 let byteOffset   = firstLogical * geo.bytesPerSector
+                guard byteOffset >= 0 && byteOffset + trackDataSize <= image.raw.count else {
+                    throw DiskImageError.invalidFormat("MSA track offset out of bounds at track \(trackIdx) side \(side)")
+                }
                 image.raw.replaceSubrange(
                     image.raw.startIndex + byteOffset ..<
                     image.raw.startIndex + byteOffset + trackDataSize,
@@ -219,6 +225,9 @@ final class MSADiskImage: DiskImage {
                 i = data.index(after: i)
 
                 let count = (countHi << 8) | countLo
+                guard output.count + Int(count) <= expectedSize else {
+                    throw DiskImageError.invalidFormat("RLE: decompressed track exceeds expected \(expectedSize) bytes")
+                }
                 for _ in 0 ..< count {
                     output.append(fillByte)
                 }

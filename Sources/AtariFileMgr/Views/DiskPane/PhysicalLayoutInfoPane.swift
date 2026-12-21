@@ -54,6 +54,14 @@ struct PhysicalLayoutInfoPane: View {
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
             Spacer()
+            if let fs = appVM.filesystem, fs.isNonDOSDisk {
+                Text("Custom Boot")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule(style: .continuous).fill(Color.orange.opacity(0.12)))
+            }
             if let img = appVM.openDiskImage {
                 Text(img.formatName)
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -160,37 +168,43 @@ struct PhysicalLayoutInfoPane: View {
     }
 
     private func spaceUtilizedSection(fs: GEMDOSFilesystem) -> some View {
-        let total = fs.bootSector.clusterCount
-        let free = fs.freeBytes / fs.clusterSize
-        let used = total - free
-        let percentage = total > 0 ? (Double(used) / Double(total)) * 100.0 : 0.0
+        let total = fs.effectiveClusterCount
+        let free = fs.clusterSize > 0 ? min(total, fs.freeBytes / fs.clusterSize) : 0
+        let used = max(0, total - free)
+        let percentage = total > 0 ? max(0.0, min(100.0, (Double(used) / Double(total)) * 100.0)) : 0.0
 
-        let clusterSizeKB = fs.clusterSize / 1024
+        let clusterSizeKB = max(1, fs.clusterSize / 1024)
         let usedKB = used * clusterSizeKB
         let totalKB = total * clusterSizeKB
         let freeKB = free * clusterSizeKB
 
         return InspectorCard(title: "Storage Utilization") {
-            HStack {
-                Text("\(usedKB) KB used of \(totalKB) KB")
-                    .font(.system(size: 11, weight: .medium))
-                Spacer()
-                Text(String(format: "%.1f%%", percentage))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            if fs.isNonDOSDisk {
+                Text("Non-GEMDOS disk — FAT12 cluster usage is not applicable.")
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-            }
+            } else {
+                HStack {
+                    Text("\(usedKB) KB used of \(totalKB) KB")
+                        .font(.system(size: 11, weight: .medium))
+                    Spacer()
+                    Text(String(format: "%.1f%%", percentage))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
 
-            ProgressView(value: percentage, total: 100.0)
-                .progressViewStyle(.linear)
+                ProgressView(value: percentage, total: 100.0)
+                    .progressViewStyle(.linear)
 
-            HStack {
-                Text("\(used) / \(total) clusters")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(free) free (\(freeKB) KB)")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                HStack {
+                    Text("\(used) / \(total) clusters")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(free) free (\(freeKB) KB)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -198,9 +212,19 @@ struct PhysicalLayoutInfoPane: View {
     private func clusterMapSection(fs: GEMDOSFilesystem) -> some View {
         let isHoverActive = vm.hoveredEntry != nil
         return InspectorCard {
-            ClusterAllocationMapView(
-                totalClusters: Int(fs.bootSector.clusterCount),
-                selectedEntryClusters: isHoverActive ? [] : vm.selectedEntryClusters,
+            if fs.isNonDOSDisk || fs.effectiveClusterCount <= 0 {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Cluster Allocation Map")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text("Cluster map unavailable for non-GEMDOS disks.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+            } else {
+                ClusterAllocationMapView(
+                    totalClusters: fs.effectiveClusterCount,
+                    selectedEntryClusters: isHoverActive ? [] : vm.selectedEntryClusters,
                 fs: fs,
                 onHoverCluster: { cluster, isHovering in
                     if isHovering {
@@ -246,6 +270,7 @@ struct PhysicalLayoutInfoPane: View {
                     return []
                 }
             ).equatable()
+            }
         }
     }
 

@@ -36,6 +36,10 @@ final class FAT12 {
     /// Boot sector info needed for cluster ↔ sector mapping.
     let bootSector: BootSector
 
+    var maxValidClusters: Int {
+        min(max(0, bootSector.clusterCount), 4084, (bytes.count * 2) / 3)
+    }
+
     // MARK: - Init
 
     init(bytes: [UInt8], bootSector: BootSector) {
@@ -90,11 +94,12 @@ final class FAT12 {
     /// Returns all cluster numbers in order (including startCluster).
     func clusterChain(startingAt startCluster: UInt16) -> [UInt16] {
         guard startCluster >= 2 else { return [] }
+        let upperLimit = maxValidClusters + 2
         var chain: [UInt16] = []
         var current = startCluster
         var visited = Set<UInt16>()
 
-        while !Self.isEndOfChain(current) && current != Self.freeCluster {
+        while !Self.isEndOfChain(current) && current != Self.freeCluster && current >= 2 && Int(current) < upperLimit {
             guard !visited.contains(current) else { break }  // cycle guard
             visited.insert(current)
             chain.append(current)
@@ -107,7 +112,8 @@ final class FAT12 {
 
     /// Find the first free cluster (>= 2).
     func firstFreeCluster() -> UInt16? {
-        let total = bootSector.clusterCount + 2  // cluster indices start at 2
+        let total = maxValidClusters + 2  // cluster indices start at 2
+        guard total > 2 else { return nil }
         for i in 2 ..< total {
             if entry(for: UInt16(i)) == Self.freeCluster { return UInt16(i) }
         }
@@ -116,7 +122,8 @@ final class FAT12 {
 
     /// Count total free clusters.
     func freeClusterCount() -> Int {
-        let total = bootSector.clusterCount + 2
+        let total = maxValidClusters + 2
+        guard total > 2 else { return 0 }
         var count = 0
         for i in 2 ..< total {
             if entry(for: UInt16(i)) == Self.freeCluster { count += 1 }
@@ -126,7 +133,7 @@ final class FAT12 {
 
     /// Free bytes remaining on the disk.
     var freeBytesAvailable: Int {
-        freeClusterCount() * Int(bootSector.sectorsPerCluster) * Int(bootSector.bytesPerSector)
+        freeClusterCount() * bootSector.effectiveSectorsPerCluster * bootSector.effectiveBytesPerSector
     }
 
     // MARK: - Allocation
@@ -135,7 +142,8 @@ final class FAT12 {
     /// Returns the starting cluster of the new chain, or throws if disk is full.
     func allocate(clusterCount: Int) throws -> UInt16 {
         var chain: [UInt16] = []
-        let total = bootSector.clusterCount + 2
+        let total = maxValidClusters + 2
+        guard total > 2 else { throw GEMDOSError.diskFull }
 
         for i in 2 ..< total {
             let idx = UInt16(i)
@@ -169,7 +177,7 @@ final class FAT12 {
 
     /// First logical sector of a given cluster (cluster 2 = first data cluster).
     func firstSector(of cluster: UInt16) -> Int {
-        bootSector.firstDataSector + (Int(cluster) - 2) * Int(bootSector.sectorsPerCluster)
+        bootSector.firstDataSector + (Int(cluster) - 2) * bootSector.effectiveSectorsPerCluster
     }
 
     // MARK: - Serialisation

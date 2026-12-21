@@ -48,6 +48,26 @@ struct BootSector {
         totalSectors16 > 0 ? Int(totalSectors16) : Int(totalSectors32)
     }
 
+    var effectiveBytesPerSector: Int {
+        let bps = Int(bytesPerSector)
+        return [512, 1024, 2048, 4096].contains(bps) ? bps : 512
+    }
+
+    var effectiveSectorsPerCluster: Int {
+        sectorsPerCluster > 0 ? Int(sectorsPerCluster) : 2
+    }
+
+    var hasValidBPB: Bool {
+        let bps = Int(bytesPerSector)
+        let spc = Int(sectorsPerCluster)
+        let isValidBPS = [512, 1024, 2048, 4096].contains(bps)
+        let isValidSPC = spc >= 1 && spc <= 64 && (spc & (spc - 1)) == 0
+        let isValidFATs = fatCount >= 1 && fatCount <= 2
+        let isValidSPF = sectorsPerFAT >= 1 && sectorsPerFAT <= 64
+        let isValidRoot = rootEntryCount >= 16 && rootEntryCount <= 512
+        return isValidBPS && isValidSPC && isValidFATs && isValidSPF && isValidRoot && totalSectors > 0
+    }
+
     /// Sector number where the first FAT starts.
     var fatStartSector: Int { max(1, Int(reservedSectors)) }
 
@@ -61,7 +81,7 @@ struct BootSector {
 
     /// Number of sectors occupied by the root directory.
     var rootDirSectorCount: Int {
-        (Int(rootEntryCount) * 32 + Int(bytesPerSector) - 1) / Int(bytesPerSector)
+        (Int(rootEntryCount) * 32 + effectiveBytesPerSector - 1) / effectiveBytesPerSector
     }
 
     /// Sector number where the data area (clusters ≥ 2) starts.
@@ -69,9 +89,10 @@ struct BootSector {
         rootDirStartSector + rootDirSectorCount
     }
 
-    /// Total number of data clusters.
+    /// Total number of data clusters (clamped to valid FAT12 range).
     var clusterCount: Int {
-        (totalSectors - firstDataSector) / Int(sectorsPerCluster)
+        let raw = (totalSectors - firstDataSector) / effectiveSectorsPerCluster
+        return max(0, min(4084, raw))
     }
 
     // MARK: - Parse

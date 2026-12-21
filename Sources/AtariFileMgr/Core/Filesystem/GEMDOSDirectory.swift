@@ -24,6 +24,7 @@ struct GEMDOSDirectory {
     /// `startSector` is used to record where each entry came from.
     static func parse(data: Data, startSector: Int, bytesPerSector: Int) -> [GEMDOSEntry] {
         var entries: [GEMDOSEntry] = []
+        let safeBPS = max(512, bytesPerSector)
         let count = data.count / entrySize
 
         for i in 0 ..< count {
@@ -49,8 +50,8 @@ struct GEMDOSDirectory {
 
             // Compute which sector and byte offset this entry resides in
             let absoluteByte = offset  // offset within data
-            let sectorIndex  = absoluteByte / bytesPerSector
-            let byteInSector = absoluteByte % bytesPerSector
+            let sectorIndex  = absoluteByte / safeBPS
+            let byteInSector = absoluteByte % safeBPS
 
             let parsed = Filename83.decode(nameBytes: nameBytes, extBytes: extBytes)
 

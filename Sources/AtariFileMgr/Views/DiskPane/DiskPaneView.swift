@@ -24,6 +24,8 @@ struct DiskPaneView: View {
             if appVM.openDiskImage == nil {
                 // Empty state
                 emptyState
+            } else if let fs = appVM.filesystem, fs.isNonDOSDisk {
+                nonDOSState(fs: fs)
             } else {
                 // File list
                 VStack(spacing: 0) {
@@ -440,6 +442,31 @@ struct DiskPaneView: View {
         }
     }
 
+
+    // MARK: - Non-DOS / Custom Boot state
+
+    private func nonDOSState(fs: GEMDOSFilesystem) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "cpu")
+                .font(.system(size: 42))
+                .foregroundStyle(.secondary)
+            VStack(spacing: 4) {
+                Text("Non-GEMDOS / Custom Boot Disk")
+                    .font(.system(size: 15, weight: .semibold))
+                Text("This disk uses a custom bootloader or trackloader\ninstead of a standard GEMDOS/FAT12 filesystem.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button("View Boot Sector in Hex…") {
+                appVM.viewHex(name: "BOOTSECTOR.BIN", data: fs.bootSector.rawData)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 4)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 
     // MARK: - Empty state
 

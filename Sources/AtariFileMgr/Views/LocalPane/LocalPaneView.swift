@@ -181,6 +181,8 @@ struct LocalPaneView: View {
                                 TapGesture(count: 2).onEnded {
                                     if item.isDirectory {
                                         vm.navigateTo(item.url)
+                                    } else if isDiskImageFile(item.name) {
+                                        appVM.openDisk(url: item.url)
                                     } else {
                                         if let data = try? Data(contentsOf: item.url) {
                                             appVM.viewFile(name: item.name, data: data)
@@ -201,6 +203,14 @@ struct LocalPaneView: View {
                             }
                             .contextMenu {
                                 if !item.isDirectory {
+                                    if isDiskImageFile(item.name) {
+                                        Button {
+                                            appVM.openDisk(url: item.url)
+                                        } label: {
+                                            Label("Open Disk Image", systemImage: "opticaldisc")
+                                        }
+                                    }
+
                                     Button {
                                         if let data = try? Data(contentsOf: item.url) {
                                             appVM.viewFile(name: item.name, data: data)
@@ -475,6 +485,11 @@ struct LocalPaneView: View {
         case "downloads": return "arrow.down.circle.fill"
         default:          return "folder.fill"
         }
+    }
+
+    private func isDiskImageFile(_ filename: String) -> Bool {
+        let ext = (filename as NSString).pathExtension.lowercased()
+        return ["st", "msa", "stx", "dim", "ahd"].contains(ext)
     }
 
     private func isSupportedImage(_ filename: String) -> Bool {

@@ -103,6 +103,7 @@ final class DiskPaneViewModel: ObservableObject {
 
     private func scanCompressionFormats(for items: [GEMDOSEntry], in fs: GEMDOSFilesystem) {
         compressionScanTask?.cancel()
+        guard !fs.isNonDOSDisk else { return }
         compressionScanTask = Task {
             // Read file payloads on MainActor (GEMDOSFilesystem is not Sendable) and inspect off-thread.
             var filePayloads: [(UUID, Data)] = []
@@ -135,8 +136,10 @@ final class DiskPaneViewModel: ObservableObject {
             self.compressionInfoByID = scannedFiles
 
             // Second pass: scan subdirectories for packed/archive contents
+            let maxCluster = fs.effectiveClusterCount + 2
             for dir in dirEntries {
                 if Task.isCancelled { return }
+                guard dir.startCluster >= 2, Int(dir.startCluster) < maxCluster else { continue }
                 guard let allFiles = try? fs.listAllFilesRecursively(inDirectoryCluster: dir.startCluster, currentPath: "") else {
                     continue
                 }
@@ -305,13 +308,16 @@ final class DiskPaneViewModel: ObservableObject {
         }
     }
 
-    private func moveDirectoryContents(fromCluster srcCluster: UInt16, toCluster destCluster: UInt16) async throws {
-        guard let fs = fs else { return }
+    private func moveDirectoryContents(fromCluster srcCluster: UInt16, toCluster destCluster: UInt16, visited: Set<UInt16> = []) async throws {
+        guard let fs = fs, !fs.isNonDOSDisk, srcCluster >= 2, !visited.contains(srcCluster), visited.count < 32 else { return }
+        var nextVisited = visited
+        nextVisited.insert(srcCluster)
         let subEntries = try fs.listDirectory(cluster: srcCluster)
         for entry in subEntries {
             if entry.isDirectory {
+                guard entry.startCluster >= 2, !nextVisited.contains(entry.startCluster) else { continue }
                 let subDirEntry = try fs.createDirectory(name: entry.displayName, inDirectoryCluster: destCluster)
-                try await moveDirectoryContents(fromCluster: entry.startCluster, toCluster: subDirEntry.startCluster)
+                try await moveDirectoryContents(fromCluster: entry.startCluster, toCluster: subDirEntry.startCluster, visited: nextVisited)
                 try fs.delete(entry)
             } else {
                 let data = try fs.readFile(entry)
@@ -395,14 +401,16 @@ final class DiskPaneViewModel: ObservableObject {
     }
 
     /// Recursively export a directory entry from the GEMDOS filesystem to a local URL.
-    private func exportDirectory(_ entry: GEMDOSEntry, to localDir: URL) throws {
-        guard let fs else { return }
+    private func exportDirectory(_ entry: GEMDOSEntry, to localDir: URL, visited: Set<UInt16> = []) throws {
+        guard let fs, !fs.isNonDOSDisk, entry.startCluster >= 2, !visited.contains(entry.startCluster), visited.count < 32 else { return }
+        var nextVisited = visited
+        nextVisited.insert(entry.startCluster)
         let subEntries = try fs.listDirectory(cluster: entry.startCluster)
         for sub in subEntries {
             let destURL = localDir.appendingPathComponent(sub.displayName)
             if sub.isDirectory {
                 try FileManager.default.createDirectory(at: destURL, withIntermediateDirectories: true)
-                try exportDirectory(sub, to: destURL)
+                try exportDirectory(sub, to: destURL, visited: nextVisited)
             } else {
                 let data = try getFileDataForExport(sub)
                 try data.write(to: destURL)
@@ -558,9 +566,10 @@ final class DiskPaneViewModel: ObservableObject {
     // MARK: - Cluster mapping & Editor launch
 
     func findEntry(forCluster targetCluster: UInt16) -> (entry: GEMDOSEntry, isDeleted: Bool)? {
-        guard let fs = fs else { return nil }
+        guard let fs = fs, !fs.isNonDOSDisk else { return nil }
         // 1. Scan active files recursively starting at root
-        if let active = try? findEntryInDirectory(cluster: 0, targetCluster: targetCluster) {
+        var visited: Set<UInt16> = []
+        if let active = try? findEntryInDirectory(cluster: 0, targetCluster: targetCluster, visited: &visited, depth: 0) {
             return (active, false)
         }
         // 2. Scan deleted files
@@ -575,9 +584,21 @@ final class DiskPaneViewModel: ObservableObject {
         return nil
     }
     
-    private func findEntryInDirectory(cluster: UInt16, targetCluster: UInt16) throws -> GEMDOSEntry? {
-        guard let fs = fs else { return nil }
+    private func findEntryInDirectory(
+        cluster: UInt16,
+        targetCluster: UInt16,
+        visited: inout Set<UInt16>,
+        depth: Int
+    ) throws -> GEMDOSEntry? {
+        guard let fs = fs, !fs.isNonDOSDisk, depth < 32 else { return nil }
+        if cluster != 0 {
+            guard cluster >= 2, Int(cluster) < fs.effectiveClusterCount + 2, visited.insert(cluster).inserted else { return nil }
+        } else {
+            guard visited.insert(0).inserted else { return nil }
+        }
+
         let entries = try (cluster == 0 ? fs.listRootDirectory() : fs.listDirectory(cluster: cluster))
+        let maxCluster = fs.effectiveClusterCount + 2
         
         for entry in entries {
             if entry.isDirectory {
@@ -585,8 +606,10 @@ final class DiskPaneViewModel: ObservableObject {
                 if chain.contains(targetCluster) {
                     return entry
                 }
-                if let found = try findEntryInDirectory(cluster: entry.startCluster, targetCluster: targetCluster) {
-                    return found
+                if entry.startCluster >= 2, Int(entry.startCluster) < maxCluster, !visited.contains(entry.startCluster) {
+                    if let found = try findEntryInDirectory(cluster: entry.startCluster, targetCluster: targetCluster, visited: &visited, depth: depth + 1) {
+                        return found
+                    }
                 }
             } else {
                 let chain = fs.getClusterChain(for: entry, isDeleted: false)
@@ -626,9 +649,12 @@ final class DiskPaneViewModel: ObservableObject {
 
     var diskInfoString: String {
         guard let fs else { return "No disk loaded" }
+        let geo = fs.image.geometry
+        if fs.isNonDOSDisk {
+            return "Non-GEMDOS / Custom Boot · \(geo.description)"
+        }
         let freeKB = fs.freeBytes / 1024
         let totalKB = fs.totalBytes / 1024
-        let geo = fs.image.geometry
         let fileCount = entries.filter(\.isFile).count
         let dirCount  = entries.filter(\.isDirectory).count
         return "\(freeKB) KB free of \(totalKB) KB · \(fileCount) files, \(dirCount) dirs · \(geo.description)"
