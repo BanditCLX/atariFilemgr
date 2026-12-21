@@ -145,6 +145,12 @@ struct AppCommands: Commands {
     @Environment(\.openURL) var openURL
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About AtariFileMgr") {
+                NotificationCenter.default.post(name: .showAbout, object: nil)
+            }
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("New Disk Image…") {
                 NotificationCenter.default.post(name: .showNewDisk, object: nil)
@@ -187,5 +193,6 @@ extension Notification.Name {
     static let showNewDisk  = Notification.Name("showNewDisk")
     static let showOpenDisk = Notification.Name("showOpenDisk")
     static let showSaveAs   = Notification.Name("showSaveAs")
+    static let showAbout    = Notification.Name("showAbout")
     static let diskLoaded   = Notification.Name("diskLoaded")
 }

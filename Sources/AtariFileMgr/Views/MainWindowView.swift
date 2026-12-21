@@ -13,8 +13,12 @@ struct MainWindowView: View {
     // Dialogs
     @State private var showNewDisk     = false
     @State private var showProperties  = false
-    @State private var splitFraction1: CGFloat = 0.33
-    @State private var splitFraction2: CGFloat = 0.67
+    @State private var showAbout       = false
+    @State private var showInspector   = true
+    @State private var splitFraction1: CGFloat = 0.32
+    @State private var splitFraction2: CGFloat = 0.68
+    @State private var isHoveringDivider1 = false
+    @State private var isHoveringDivider2 = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,30 +28,25 @@ struct MainWindowView: View {
             Divider()
 
             GeometryReader { geo in
-                VStack(spacing: 0) {
-                    // ── Pane headers (labels) ──────────────────────────────────────
-                    paneHeaders(totalWidth: geo.size.width)
+                HStack(spacing: 0) {
+                    LocalPaneView(vm: localVM, diskPaneVM: diskVM)
+                        .frame(width: geo.size.width * splitFraction1)
 
-                    Divider()
+                    dividerHandle1(in: geo)
 
-                    // ── Three panes ────────────────────────────────────────────────
-                    HStack(spacing: 0) {
-                        LocalPaneView(vm: localVM, diskPaneVM: diskVM)
-                            .frame(width: geo.size.width * splitFraction1)
+                    DiskPaneView(vm: diskVM, localVM: localVM)
+                        .frame(maxWidth: .infinity)
 
-                        dividerHandle1(in: geo)
-
-                        DiskPaneView(vm: diskVM, localVM: localVM)
-                            .frame(maxWidth: .infinity)
-
+                    if showInspector {
                         dividerHandle2(in: geo)
 
                         PhysicalLayoutInfoPane(vm: diskVM)
                             .frame(width: geo.size.width * (1.0 - splitFraction2))
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
-                    .coordinateSpace(name: "splitContainer")
-                    .frame(maxHeight: .infinity)
                 }
+                .coordinateSpace(name: "splitContainer")
+                .frame(maxHeight: .infinity)
             }
 
             // ── Status bar ────────────────────────────────────────────────
@@ -57,6 +56,7 @@ struct MainWindowView: View {
         .background(WindowAccessor())
         .sheet(isPresented: $showNewDisk)   { NewDiskSheetView(isPresented: $showNewDisk).environmentObject(appVM) }
         .sheet(isPresented: $showProperties) { propertiesSheet }
+        .sheet(isPresented: $showAbout)      { aboutSheet }
         .onChange(of: appVM.showViewer) { show in
             if show, let name = appVM.viewerImageName, let data = appVM.viewerImageData {
                 AtariSTImageViewerWindowManager.shared.show(filename: name, fileData: data, initialMode: appVM.viewerInitialMode)
@@ -84,32 +84,27 @@ struct MainWindowView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showSaveAs))   { _ in saveAs() }
+        .onReceive(NotificationCenter.default.publisher(for: .showAbout))    { _ in showAbout = true }
         .onReceive(NotificationCenter.default.publisher(for: .diskLoaded))   { _ in diskVM.navigateToRoot() }
     }
 
     // MARK: - Main toolbar
 
     private var mainToolbar: some View {
-        HStack(spacing: 6) {
-            // App identity
-            HStack(spacing: 6) {
-                if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png") ??
-                             Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
-                   let nsImage = NSImage(contentsOf: url) {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 18, height: 18)
-                }
-                Text("AtariFileMgr")
-                    .font(.system(size: 14, weight: .semibold))
+        HStack(spacing: 4) {
+            // App icon
+            if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png") ??
+                         Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
+               let nsImage = NSImage(contentsOf: url) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 20, height: 20)
+                    .padding(.trailing, 4)
             }
-            .padding(.trailing, 8)
 
-            Divider().frame(height: 20)
-
-            // New
-            ToolbarButton(icon: "plus.square", label: "New") {
+            // File group
+            HoverToolbarButton(icon: "plus.square", label: "New", tooltip: "New Disk Image (⌘N)") {
                 Task {
                     if await appVM.checkDiscardChanges() {
                         showNewDisk = true
@@ -117,8 +112,7 @@ struct MainWindowView: View {
                 }
             }
 
-            // Open
-            ToolbarButton(icon: "folder", label: "Open") {
+            HoverToolbarButton(icon: "folder", label: "Open", tooltip: "Open Disk Image (⌘O)") {
                 Task {
                     if await appVM.checkDiscardChanges() {
                         openDisk()
@@ -126,23 +120,6 @@ struct MainWindowView: View {
                 }
             }
 
-            // Save / Save As
-            ToolbarButton(icon: "square.and.arrow.down", label: "Save") {
-                if appVM.diskSourceURL != nil { appVM.save() }
-                else { saveAs() }
-            }
-            .disabled(appVM.openDiskImage == nil)
-
-            ToolbarButton(icon: "square.and.arrow.down.on.square", label: "Save As") {
-                saveAs()
-            }
-            .disabled(appVM.openDiskImage == nil)
-
-
-
-            Spacer()
-
-            // Recent files
             if !appVM.recentFiles.isEmpty {
                 Menu {
                     ForEach(appVM.recentFiles, id: \.self) { url in
@@ -151,146 +128,138 @@ struct MainWindowView: View {
                         }
                     }
                 } label: {
-                    Label("Recent", systemImage: "clock")
-                        .font(.system(size: 12))
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Recent")
+                            .font(.system(size: 12, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Open Recent Disk Image")
             }
 
-            // Dirty indicator
+            Divider()
+                .frame(height: 16)
+                .padding(.horizontal, 4)
+
+            // Save group
+            HoverToolbarButton(icon: "square.and.arrow.down", label: "Save", tooltip: "Save Disk Image (⌘S)") {
+                if appVM.diskSourceURL != nil { appVM.save() }
+                else { saveAs() }
+            }
+            .disabled(appVM.openDiskImage == nil)
+
+            HoverToolbarButton(icon: "square.and.arrow.down.on.square", label: "Save As", tooltip: "Save Disk Image As… (⇧⌘S)") {
+                saveAs()
+            }
+            .disabled(appVM.openDiskImage == nil)
+
+            Spacer()
+
+            // Dirty indicator pill
             if appVM.isDirty {
-                Image(systemName: "circle.fill")
-                    .foregroundStyle(.orange)
-                    .font(.system(size: 8))
-                    .help("Unsaved changes")
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 6, height: 6)
+                    Text("Unsaved")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.orange)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule(style: .continuous).fill(Color.orange.opacity(0.12)))
+                .help("Disk image has unsaved changes")
+            }
+
+            HoverIconButton(
+                icon: "sidebar.right",
+                tooltip: showInspector ? "Hide Disk Inspector" : "Show Disk Inspector"
+            ) {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    showInspector.toggle()
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .background(.bar)
-    }
-
-    // MARK: - Pane headers
-
-    private func paneHeaders(totalWidth: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            HStack {
-                Image(systemName: "desktopcomputer")
-                    .foregroundStyle(.secondary)
-                Text("Local macOS Filesystem")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            .frame(width: totalWidth * splitFraction1, alignment: .leading)
-
-            Rectangle()
-                .fill(Color(NSColor.separatorColor))
-                .frame(width: 5, height: 16)
-
-            HStack {
-                Image(systemName: "opticaldisc")
-                    .foregroundStyle(.secondary)
-                Text(headerTitle)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(width: max(0, totalWidth * (splitFraction2 - splitFraction1) - 10), alignment: .leading)
-
-            Rectangle()
-                .fill(Color(NSColor.separatorColor))
-                .frame(width: 5, height: 16)
-
-            HStack {
-                Image(systemName: "info.circle")
-                    .foregroundStyle(.secondary)
-                Text("Physical Layout Info")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            .frame(width: totalWidth * (1.0 - splitFraction2), alignment: .leading)
-        }
-        .padding(.vertical, 4)
-        .background(Color(NSColor.controlBackgroundColor))
-    }
-
-    private var headerTitle: String {
-        if let url = appVM.diskSourceURL {
-            return url.lastPathComponent + (appVM.isDirty ? " ●" : "")
-        }
-        return "Atari ST Disk Image"
     }
 
     // MARK: - Divider handle (resizable pane split)
 
     private func dividerHandle1(in geo: GeometryProxy) -> some View {
-        Rectangle()
-            .fill(Color(NSColor.separatorColor))
-            .frame(width: 5)
-            .layoutPriority(1)
-            .overlay(
-                Image(systemName: "line.3.horizontal")
-                    .rotationEffect(.degrees(90))
-                    .font(.system(size: 8))
-                    .foregroundStyle(.tertiary)
-            )
-            .gesture(
-                DragGesture(coordinateSpace: .named("splitContainer"))
-                    .onChanged { value in
-                        let newFraction = value.location.x / geo.size.width
-                        splitFraction1 = max(0.15, min(splitFraction2 - 0.1, newFraction))
-                    }
-            )
-            .onHover { inside in
-                if inside {
-                    NSCursor.resizeLeftRight.push()
-                } else {
-                    NSCursor.pop()
+        ZStack {
+            Rectangle()
+                .fill(Color.clear)
+                .frame(width: 7)
+            Rectangle()
+                .fill(isHoveringDivider1 ? Color.accentColor.opacity(0.6) : Color(NSColor.separatorColor).opacity(0.7))
+                .frame(width: isHoveringDivider1 ? 2 : 1)
+        }
+        .contentShape(Rectangle())
+        .layoutPriority(1)
+        .gesture(
+            DragGesture(coordinateSpace: .named("splitContainer"))
+                .onChanged { value in
+                    let maxFrac = showInspector ? splitFraction2 - 0.15 : 0.80
+                    let newFraction = value.location.x / geo.size.width
+                    splitFraction1 = max(0.18, min(maxFrac, newFraction))
                 }
+        )
+        .onHover { inside in
+            isHoveringDivider1 = inside
+            if inside {
+                NSCursor.resizeLeftRight.push()
+            } else {
+                NSCursor.pop()
             }
+        }
     }
 
     private func dividerHandle2(in geo: GeometryProxy) -> some View {
-        Rectangle()
-            .fill(Color(NSColor.separatorColor))
-            .frame(width: 5)
-            .layoutPriority(1)
-            .overlay(
-                Image(systemName: "line.3.horizontal")
-                    .rotationEffect(.degrees(90))
-                    .font(.system(size: 8))
-                    .foregroundStyle(.tertiary)
-            )
-            .gesture(
-                DragGesture(coordinateSpace: .named("splitContainer"))
-                    .onChanged { value in
-                        let newFraction = value.location.x / geo.size.width
-                        splitFraction2 = max(splitFraction1 + 0.1, min(0.85, newFraction))
-                    }
-            )
-            .onHover { inside in
-                if inside {
-                    NSCursor.resizeLeftRight.push()
-                } else {
-                    NSCursor.pop()
+        ZStack {
+            Rectangle()
+                .fill(Color.clear)
+                .frame(width: 7)
+            Rectangle()
+                .fill(isHoveringDivider2 ? Color.accentColor.opacity(0.6) : Color(NSColor.separatorColor).opacity(0.7))
+                .frame(width: isHoveringDivider2 ? 2 : 1)
+        }
+        .contentShape(Rectangle())
+        .layoutPriority(1)
+        .gesture(
+            DragGesture(coordinateSpace: .named("splitContainer"))
+                .onChanged { value in
+                    let newFraction = value.location.x / geo.size.width
+                    splitFraction2 = max(splitFraction1 + 0.18, min(0.84, newFraction))
                 }
+        )
+        .onHover { inside in
+            isHoveringDivider2 = inside
+            if inside {
+                NSCursor.resizeLeftRight.push()
+            } else {
+                NSCursor.pop()
             }
+        }
     }
-
-
 
     // MARK: - Status bar
 
     private var statusBar: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             // Left pane status
             Label {
                 Text(localVM.currentURL.path)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -306,7 +275,7 @@ struct MainWindowView: View {
             // Right pane status
             Label {
                 Text(diskVM.diskInfoString)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             } icon: {
@@ -318,14 +287,23 @@ struct MainWindowView: View {
 
             Divider().frame(height: 12)
 
-            // Branding
-            Text("v1.8 · coded by Bandit CLiMATiCS")
-                .font(.system(size: 9, weight: .medium, design: .monospaced))
+            // Branding / Info trigger
+            Button {
+                showAbout = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10))
+                    Text("v2.0 · Bandit CLiMATiCS")
+                        .font(.system(size: 10, weight: .medium))
+                }
                 .foregroundStyle(.secondary)
-                .opacity(0.8)
+            }
+            .buttonStyle(.plain)
+            .help("About AtariFileMgr & Packer Info")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .frame(height: 24)
         .background(Color(NSColor.windowBackgroundColor))
     }
 
@@ -353,6 +331,61 @@ struct MainWindowView: View {
         }
         .padding(24)
         .frame(width: 320, height: 280)
+    }
+
+    // MARK: - About / Info sheet
+
+    private var aboutSheet: some View {
+        VStack(spacing: 16) {
+            if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png") ??
+                         Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
+               let nsImage = NSImage(contentsOf: url) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 64, height: 64)
+            }
+
+            VStack(spacing: 4) {
+                Text("AtariFileMgr")
+                    .font(.title2).fontWeight(.bold)
+                Text("Version 2.0")
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Made by Bandit / CLiMATiCS ·")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Link("www.climatics.ch", destination: URL(string: "https://www.climatics.ch")!)
+                        .font(.system(size: 11))
+                }
+                .padding(.top, 2)
+            }
+
+            InspectorCard(title: "Unpacker Engine") {
+                Text("All Atari ST packers, protection envelopes, and retro archive formats are unpacked using Reservoir Gods' rg-pack (v0.4.23).")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Link("Reservoir Gods rg-pack · Packography",
+                     destination: URL(string: "https://www.reservoir-gods.com/tools/rg-pack/packography.html")!)
+                    .font(.system(size: 11.5, weight: .medium))
+
+                Text("https://www.reservoir-gods.com/tools/rg-pack/packography.html")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .textSelection(.enabled)
+            }
+
+            Button("Close") {
+                showAbout = false
+            }
+            .keyboardShortcut(.escape)
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(24)
+        .frame(width: 440)
     }
 
     // MARK: - Copy/Move helpers
@@ -445,27 +478,6 @@ struct MainWindowView: View {
     }
 }
 
-// MARK: - ToolbarButton
-
-struct ToolbarButton: View {
-    let icon: String
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 1) {
-                Image(systemName: icon)
-                    .font(.system(size: 13))
-                Text(label)
-                    .font(.system(size: 9))
-            }
-            .frame(width: 44)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .help(label)
-    }
-}
+// MARK: - End of MainWindowView
 
 

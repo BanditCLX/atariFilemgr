@@ -9,12 +9,19 @@ A simple, native macOS application to open, browse, modify and extract files fro
 - Create new blank disk images
 - Custom disk geometries support
 - Native macOS application (Apple Silicon + Intel)
-- Show and recover/download deleted files from GEMDOS/FAT12 directory entries with automatic Pack-Ice decompression support
+- Show and recover/download deleted files from GEMDOS/FAT12 directory entries with automatic Atari packer decompression support via `rg-pack`
+- Universal unpacking & inspection for 118+ Atari ST packer families, `.PRG` protection envelopes, and retro archives (`LHA/LZH`, `ARC`, `ZIP`, `ZOO`, `ARJ`, `PAK`, etc.)
 - View physical disk layout parameters, space utilization, and interactive cluster allocation map
 - Edit OEM ID, make disks bootable, and install standard 68000 executable boot loaders
 - Integrated Hex Editor/Viewer with binary chunk carving extractor
 
 **Note:** You can open `.stx` `.dim` and `.ahd` files, but saving is currently only supported for `.st` and `.msa` formats.
+
+## Packer / Unpacker Engine
+
+All Atari ST packer detection, decompression, protection-envelope recovery, and archive extraction are powered by **Reservoir Gods `rg-pack`** (v0.4.23):
+
+→ [Reservoir Gods rg-pack — Packography](https://www.reservoir-gods.com/tools/rg-pack/packography.html)
 
 ## Inspired by
 
@@ -34,6 +41,14 @@ This project is open source. Feel free to contribute!
 → [github.com/BanditCLX/atariFilemgr](https://github.com/BanditCLX/atariFilemgr)
 
 ## Version History
+
+**Version 2.0**
+- Integrate [Reservoir Gods `rg-pack` (v0.4.23)](https://www.reservoir-gods.com/tools/rg-pack/packography.html) universal packer/unpacker supporting 118+ Atari ST packer families, `.PRG` protection envelopes, and archive formats (`LHA/LZH`, `ARC`, `ZIP`, `ZOO`, `ARJ`, `PAK`, etc.)
+- Remove legacy Pack-Ice/detector routines in favor of unified `RGPackService` detection, unpacking, and archive extraction
+- Add archive extraction to destination folder and local file unpacking via context menu
+- Add `Unpacked | Raw` toggle and format badge pill in the File Viewer
+- Add About / Info sheet (`AtariFileMgr → About AtariFileMgr` and status bar) crediting Reservoir Gods `rg-pack`
+- Streamline and modernize the macOS interface (single aligned pane header bar, hover toolbar controls, collapsible sidebar & inspector, card-based Disk Inspector, cleaner row highlights)
 
 **Version 1.8**
 - Add executable formats (`.prg`, `.tos`, `.ttp`, `.acc`) to the file viewer

@@ -549,17 +549,11 @@ final class GEMDOSFilesystem {
         return result.prefix(Int(entry.fileSize))
     }
 
-    /// Read and optionally decompress a deleted file if it is compressed (Pack-Ice).
+    /// Read and optionally decompress a deleted file if it is compressed with an Atari packer.
     func recoverDeletedFile(_ entry: GEMDOSEntry) throws -> Data {
         let carvedData = try readDeletedFile(entry)
-
-        // Analog to the depack function:
-        let prefix = carvedData.prefix(512)
-        if let format = AtariCompressionDetector.detect(data: prefix),
-           format.name.contains("Pack-Ice") {
-            if let decompressed = SwiftPackIce.decompress(data: carvedData) {
-                return decompressed
-            }
+        if let unpacked = RGPackService.shared.unpackIfPacked(data: carvedData) {
+            return unpacked.data
         }
         return carvedData
     }

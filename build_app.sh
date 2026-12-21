@@ -41,6 +41,13 @@ if [ -d "${BUNDLE_PATH}" ]; then
     cp -R "${BUNDLE_PATH}"/* "${RES_DIR}/" || true
 fi
 
+# Copy rg-pack universal binary if present
+if [ -f "Sources/AtariFileMgr/Resources/rg-pack" ]; then
+    cp "Sources/AtariFileMgr/Resources/rg-pack" "${RES_DIR}/rg-pack"
+    chmod +x "${RES_DIR}/rg-pack"
+    echo "rg-pack universal binary successfully copied to app bundle!"
+fi
+
 # Copy AppIcon if present
 if [ -f "Sources/AtariFileMgr/Resources/AppIcon.icns" ]; then
     cp "Sources/AtariFileMgr/Resources/AppIcon.icns" "${RES_DIR}/"
@@ -62,9 +69,9 @@ cat <<EOF > "${CONTENTS_DIR}/Info.plist"
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.8</string>
+    <string>2.0</string>
     <key>CFBundleVersion</key>
-    <string>4</string>
+    <string>6</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>

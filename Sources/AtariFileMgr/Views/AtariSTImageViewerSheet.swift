@@ -28,6 +28,13 @@ struct AtariSTImageViewerSheet: View {
     @State private var asciiCleanedCache: String = ""
     @State private var findStringsCache: String = ""
 
+    @State private var packedInfo: AtariPackedInfo? = nil
+    @State private var unpackedData: Data? = nil
+    @State private var showUnpacked: Bool = true
+
+    private var activeData: Data {
+        (showUnpacked ? unpackedData : nil) ?? fileData
+    }
     // Hex Editor / Chunk Extractor State
     @State private var hexFromInput: String = "0"
     @State private var hexToInput: String = ""
@@ -67,10 +74,10 @@ struct AtariSTImageViewerSheet: View {
     }
 
     enum TextFormat: String, CaseIterable, Identifiable {
-        case rawText = "RAW TEXT"
-        case asciiCleaned = "ASCII CLEANED"
-        case findStrings = "FIND STRINGS (strings >= 4ch)"
-        
+        case rawText = "Raw"
+        case asciiCleaned = "ASCII"
+        case findStrings = "Strings (≥4)"
+
         var id: String { self.rawValue }
     }
 
@@ -85,27 +92,43 @@ struct AtariSTImageViewerSheet: View {
                 return "Decoding bitplanes..."
             }
         case .text:
-            return "ASCII Text Document  •  \(fileData.count) bytes"
+            return "Text Document  •  \(activeData.count) bytes"
         case .hexDump:
-            return "Hex Dump  •  \(fileData.count) bytes"
+            return "Hex Dump  •  \(activeData.count) bytes"
         }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             // Header Row
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(filename)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.primary)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(filename)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.primary)
+                        if let info = packedInfo {
+                            FormatBadgePill(info: info)
+                        }
+                    }
                     Text(subtitleText)
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                 }
-                
+
                 Spacer()
-                
+
+                if packedInfo != nil && unpackedData != nil {
+                    Picker("", selection: $showUnpacked) {
+                        Text("Unpacked").tag(true)
+                        Text("Raw").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 145)
+                    .help("Switch between unpacked payload and raw packed bytes")
+                }
+
                 Picker("", selection: $viewMode) {
                     ForEach(ViewMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
@@ -113,18 +136,10 @@ struct AtariSTImageViewerSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 320)
-                
-                Spacer()
-                
-                Button(action: { AtariSTImageViewerWindowManager.shared.close() }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
+                .frame(width: 260)
             }
-            .padding()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .background(Color(NSColor.windowBackgroundColor))
 
             Divider()
@@ -158,15 +173,21 @@ struct AtariSTImageViewerSheet: View {
             .padding()
             .background(Color(NSColor.windowBackgroundColor))
         }
-        .frame(minWidth: 600, idealWidth: 750, maxWidth: .infinity, minHeight: 450, idealHeight: 550, maxHeight: .infinity)
+        .frame(minWidth: 640, idealWidth: 780, maxWidth: .infinity, minHeight: 460, idealHeight: 560, maxHeight: .infinity)
         .onAppear {
             viewMode = initialMode
-
             hexToInput = "\(fileData.count)"
             chunkFilename = (filename as NSString).deletingPathExtension + ".chunk"
 
-            decodeTextFile()
-            decodeImageFile()
+            decodeTextFile(using: fileData)
+            decodeImageFile(using: fileData)
+            inspectAndUnpackIfNeeded()
+        }
+        .onChange(of: showUnpacked) { _ in
+            let data = activeData
+            hexToInput = "\(data.count)"
+            decodeTextFile(using: data)
+            decodeImageFile(using: data)
         }
         .alert(isPresented: $showErrorAlert) {
             Alert(
@@ -231,36 +252,32 @@ struct AtariSTImageViewerSheet: View {
     private var textCanvas: some View {
         VStack(spacing: 0) {
             // Text View Format Selector
-            HStack(spacing: 12) {
-                Text("TEXT VIEW FORMAT:")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(textTheme.textColor)
-                
-                ForEach(TextFormat.allCases) { format in
-                    Button(action: {
-                        self.textFormat = format
-                        self.updateDisplayedText()
-                    }) {
-                        Text(format.rawValue)
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(self.textFormat == format ? textTheme.textColor : Color.clear)
-                            .foregroundColor(self.textFormat == format ? textTheme.backgroundColor : textTheme.textColor)
-                            .border(textTheme.textColor, width: self.textFormat == format ? 0 : 1)
+            HStack(spacing: 10) {
+                Text("Format")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(textTheme.textColor.opacity(0.75))
+
+                Picker("", selection: $textFormat) {
+                    ForEach(TextFormat.allCases) { format in
+                        Text(format.rawValue).tag(format)
                     }
-                    .buttonStyle(.plain)
                 }
-                
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+                .onChange(of: textFormat) { _ in
+                    updateDisplayedText()
+                }
+
                 Spacer()
             }
-            .padding(.horizontal)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .background(textTheme.backgroundColor)
-            
+
             Divider()
-                .background(textTheme.textColor.opacity(0.3))
-            
+                .background(textTheme.textColor.opacity(0.2))
+
             // Scrollable text content
             ScrollView([.horizontal, .vertical]) {
                 Text(textContents)
@@ -275,7 +292,7 @@ struct AtariSTImageViewerSheet: View {
     }
 
     private var hexDumpCanvas: some View {
-        HexDumpView(data: fileData, textColor: textTheme.textColor, backgroundColor: textTheme.backgroundColor)
+        HexDumpView(data: activeData, textColor: textTheme.textColor, backgroundColor: textTheme.backgroundColor)
     }
 
     // MARK: - Footer Subviews
@@ -419,11 +436,10 @@ struct AtariSTImageViewerSheet: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 140)
                     }
-                    Button("EXTRACT CHUNK") {
+                    Button("Extract Chunk…") {
                         saveBinaryChunk()
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.green)
                 }
             }
         }
@@ -433,41 +449,58 @@ struct AtariSTImageViewerSheet: View {
 
     // MARK: - Helper decoders & actions
 
-    private func decodeImageFile() {
+    private func inspectAndUnpackIfNeeded() {
+        let raw = fileData
+        Task {
+            let result: (AtariPackedInfo, Data?)? = await Task.detached(priority: .userInitiated) {
+                guard let info = RGPackService.shared.inspect(data: raw) else { return nil }
+                if info.isUnpackableFile {
+                    let unpacked = try? RGPackService.shared.unpack(data: raw, isExecutable: info.isExecutable)
+                    return (info, unpacked)
+                }
+                return (info, nil)
+            }.value
+
+            guard let (info, unpacked) = result else { return }
+            self.packedInfo = info
+            self.unpackedData = unpacked
+            if let unpacked, self.showUnpacked {
+                self.hexToInput = "\(unpacked.count)"
+                self.decodeTextFile(using: unpacked)
+                self.decodeImageFile(using: unpacked)
+            }
+        }
+    }
+
+    private func decodeImageFile(using data: Data) {
+        self.hasFailed = false
+        let name = filename
         DispatchQueue.global(qos: .userInitiated).async {
-            if let decoded = AtariSTImageDecoder.decode(data: fileData, filename: filename) {
+            if let decoded = AtariSTImageDecoder.decode(data: data, filename: name) {
                 DispatchQueue.main.async {
                     self.decodedImage = decoded
+                    self.hasFailed = false
                 }
             } else {
                 DispatchQueue.main.async {
+                    self.decodedImage = nil
                     self.hasFailed = true
                 }
             }
         }
     }
 
-    private func decodeTextFile() {
-        var targetData = fileData
-        if fileData.count >= 12 {
-            let sig = fileData.prefix(4)
-            if sig == Data([0x49, 0x63, 0x65, 0x21]) || sig == Data([0x49, 0x43, 0x45, 0x21]) {
-                if let decompressed = AtariSTImageDecoder.decompressPackIce(data: fileData) {
-                    targetData = decompressed
-                }
-            }
-        }
-        
+    private func decodeTextFile(using targetData: Data) {
         let isBin = isBinaryFile(data: targetData)
         if isBin {
-            self.rawTextCache = "[BINARY EXE/DATA BLOCK – CHOOSE \"ASCII CLEANED\" OR \"FIND STRINGS (length >= 4)\" IN TEXT VIEWER OPTIONS TO EXTRACT EMBEDED TEXT PLAIN]"
+            self.rawTextCache = "[Binary data — choose \"ASCII\" or \"Strings (≥4)\" above to inspect embedded text]"
         } else {
             self.rawTextCache = String(data: targetData, encoding: .utf8) ?? String(data: targetData, encoding: .isoLatin1) ?? "Undecodable text format."
         }
-        
+
         self.asciiCleanedCache = asciiCleaned(data: targetData)
         self.findStringsCache = findStrings(data: targetData)
-        
+
         updateDisplayedText()
     }
     
@@ -565,24 +598,25 @@ struct AtariSTImageViewerSheet: View {
     }
 
     private func saveBinaryChunk() {
-        guard let fromVal = Int(hexFromInput), fromVal >= 0, fromVal < fileData.count else {
-            self.errorMessage = "Invalid 'From' offset. Must be between 0 and \(fileData.count - 1)."
+        let data = activeData
+        guard let fromVal = Int(hexFromInput), fromVal >= 0, fromVal < data.count else {
+            self.errorMessage = "Invalid 'From' offset. Must be between 0 and \(max(0, data.count - 1))."
             self.showErrorAlert = true
             return
         }
-        
+
         let toVal: Int
         if hexToInput.trimmingCharacters(in: .whitespaces).isEmpty {
-            toVal = fileData.count
-        } else if let val = Int(hexToInput), val > fromVal, val <= fileData.count {
+            toVal = data.count
+        } else if let val = Int(hexToInput), val > fromVal, val <= data.count {
             toVal = val
         } else {
-            self.errorMessage = "Invalid 'To' offset. Must be between 'From' and \(fileData.count)."
+            self.errorMessage = "Invalid 'To' offset. Must be between 'From' and \(data.count)."
             self.showErrorAlert = true
             return
         }
-        
-        let chunkData = fileData.subdata(in: fromVal..<toVal)
+
+        let chunkData = data.subdata(in: fromVal..<toVal)
         SavePanel.showGenericSave(suggestedName: chunkFilename, title: "Save Binary Chunk") { url in
             guard let url = url else { return }
             do {
@@ -595,23 +629,24 @@ struct AtariSTImageViewerSheet: View {
     }
 
     private func generateEntireHexDump() -> String {
+        let data = activeData
         var result = ""
-        let count = fileData.count
+        let count = data.count
         for index in 0..<Int(ceil(Double(count) / 16.0)) {
             let offset = index * 16
-            
+
             var hexParts1 = ""
             var hexParts2 = ""
             for i in 0..<8 {
                 if offset + i < count {
-                    hexParts1 += String(format: "%02X ", fileData[offset + i])
+                    hexParts1 += String(format: "%02X ", data[offset + i])
                 } else {
                     hexParts1 += "   "
                 }
             }
             for i in 8..<16 {
                 if offset + i < count {
-                    hexParts2 += String(format: "%02X ", fileData[offset + i])
+                    hexParts2 += String(format: "%02X ", data[offset + i])
                 } else {
                     hexParts2 += "   "
                 }
@@ -619,7 +654,7 @@ struct AtariSTImageViewerSheet: View {
             var asciiChars = ""
             for i in 0..<16 {
                 if offset + i < count {
-                    let byte = fileData[offset + i]
+                    let byte = data[offset + i]
                     if byte >= 32 && byte <= 126 {
                         asciiChars.append(Character(UnicodeScalar(byte)))
                     } else {

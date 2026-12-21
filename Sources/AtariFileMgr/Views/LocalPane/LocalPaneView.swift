@@ -13,6 +13,7 @@ struct LocalPaneView: View {
     @State private var newName: String = ""
     @State private var showRenameAlert = false
     @State private var dragOver = false
+    @State private var showSidebar = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,8 +24,11 @@ struct LocalPaneView: View {
 
             // Content: sidebar + file list
             HStack(spacing: 0) {
-                sidebar
-                Divider()
+                if showSidebar {
+                    sidebar
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    Divider()
+                }
                 fileList
             }
         }
@@ -34,95 +38,98 @@ struct LocalPaneView: View {
     // MARK: - Navigation bar
 
     private var navigationBar: some View {
-        HStack(spacing: 8) {
-            Button(action: vm.goBack) {
-                Image(systemName: "chevron.left")
-                    .frame(width: 20, height: 20)
+        HStack(spacing: 4) {
+            HoverIconButton(
+                icon: "sidebar.left",
+                tooltip: showSidebar ? "Hide Sidebar" : "Show Sidebar"
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    showSidebar.toggle()
+                }
+            }
+
+            Divider().frame(height: 14).padding(.horizontal, 2)
+
+            HoverIconButton(icon: "chevron.left", tooltip: "Back") {
+                vm.goBack()
             }
             .disabled(!vm.canGoBack)
-            .buttonStyle(.plain)
 
-            Button(action: vm.goForward) {
-                Image(systemName: "chevron.right")
-                    .frame(width: 20, height: 20)
+            HoverIconButton(icon: "chevron.right", tooltip: "Forward") {
+                vm.goForward()
             }
             .disabled(!vm.canGoForward)
-            .buttonStyle(.plain)
 
-            Button(action: vm.goUp) {
-                Image(systemName: "arrow.up")
-                    .frame(width: 20, height: 20)
+            HoverIconButton(icon: "arrow.up", tooltip: "Parent Folder") {
+                vm.goUp()
             }
             .disabled(vm.currentURL.path == "/")
-            .buttonStyle(.plain)
 
-            Divider().frame(height: 14)
+            Divider().frame(height: 14).padding(.horizontal, 2)
 
-            // Path display
-            Text(vm.currentURL.path)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // Current folder name
+            HStack(spacing: 5) {
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text(vm.currentURL.lastPathComponent.isEmpty ? "/" : vm.currentURL.lastPathComponent)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(vm.currentURL.path)
 
-            Button(action: {
+            HoverIconButton(icon: "eye", tooltip: "View File") {
                 guard let selected = vm.selectedItems.first else { return }
                 if let data = try? Data(contentsOf: selected.url) {
                     appVM.viewFile(name: selected.name, data: data)
                 }
-            }) {
-                Image(systemName: "eye")
-                    .frame(width: 20, height: 20)
             }
-            .buttonStyle(.plain)
             .disabled(vm.selectedItems.count != 1 || vm.selectedItems.first?.isDirectory == true)
-            .help("View file")
 
-            Button(action: vm.refresh) {
-                Image(systemName: "arrow.clockwise")
-                    .frame(width: 20, height: 20)
+            HoverIconButton(icon: "arrow.clockwise", tooltip: "Refresh") {
+                vm.refresh()
             }
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 32)
+        .padding(.horizontal, 8)
+        .frame(height: 36)
         .background(.bar)
     }
 
     // MARK: - Sidebar
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SidebarSection(title: "FAVORITES") {
-                ForEach(vm.favourites, id: \.url) { item in
-                    SidebarRow(
-                        icon: sidebarIcon(for: item.name),
-                        label: item.name,
-                        isSelected: vm.currentURL == item.url
-                    ) {
-                        vm.navigateTo(item.url)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                SidebarSection(title: "FAVORITES") {
+                    ForEach(vm.favourites, id: \.url) { item in
+                        SidebarRow(
+                            icon: sidebarIcon(for: item.name),
+                            label: item.name,
+                            isSelected: vm.currentURL == item.url
+                        ) {
+                            vm.navigateTo(item.url)
+                        }
+                    }
+                }
+
+                SidebarSection(title: "VOLUMES") {
+                    ForEach(vm.sidebarVolumes) { vol in
+                        SidebarRow(
+                            icon: "externaldrive.fill",
+                            label: vol.name.isEmpty ? "Macintosh HD" : vol.name,
+                            isSelected: vm.currentURL.path.hasPrefix(vol.url.path)
+                        ) {
+                            vm.navigateTo(vol.url)
+                        }
                     }
                 }
             }
-
-            Divider()
-
-            SidebarSection(title: "VOLUMES") {
-                ForEach(vm.sidebarVolumes) { vol in
-                    SidebarRow(
-                        icon: "externaldrive.fill",
-                        label: vol.name.isEmpty ? "Macintosh HD" : vol.name,
-                        isSelected: vm.currentURL.path.hasPrefix(vol.url.path)
-                    ) {
-                        vm.navigateTo(vol.url)
-                    }
-                }
-            }
+            .padding(.bottom, 12)
         }
-        .frame(width: 140)
+        .frame(width: 128)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
     }
 
     // MARK: - File list
@@ -143,7 +150,7 @@ struct LocalPaneView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    LazyVStack(spacing: 1) {
                         ForEach(vm.items) { item in
                             let isSelected = vm.selectedItems.contains(item)
                             LocalFileRowView(
@@ -201,6 +208,13 @@ struct LocalPaneView: View {
                                     } label: {
                                         Label(isSupportedImage(item.name) ? "View Image" : "View File", systemImage: "eye")
                                     }
+
+                                    Button {
+                                        unpackLocalFile(item)
+                                    } label: {
+                                        Label("Unpack / Extract (rg-pack)…", systemImage: "bolt.fill")
+                                    }
+
                                     Divider()
                                 }
 
@@ -281,11 +295,9 @@ struct LocalPaneView: View {
                                     Label("Delete", systemImage: "trash")
                                 }
                             }
-                            Divider()
-                                .padding(.leading, 36)
-                                .opacity(isSelected ? 0 : 1)
                         }
                     }
+                    .padding(.vertical, 4)
                 }
             }
         }
@@ -356,33 +368,100 @@ struct LocalPaneView: View {
     // MARK: - Column headers
 
     private var columnHeaders: some View {
-        HStack(spacing: 0) {
-            Text("Name")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onTapGesture { vm.setSort(.name) }
-                .overlay(sortIndicator(for: .name), alignment: .trailing)
-            Divider().frame(height: 16)
-            Text("Size")
-                .frame(width: 70, alignment: .trailing)
-                .onTapGesture { vm.setSort(.size) }
-            Divider().frame(height: 16)
-            Text("Modified")
-                .frame(width: 110, alignment: .leading)
-                .onTapGesture { vm.setSort(.date) }
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Text("Name")
+                sortIndicator(for: .name)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { vm.setSort(.name) }
+
+            HStack(spacing: 4) {
+                sortIndicator(for: .size)
+                Text("Size")
+            }
+            .frame(width: 72, alignment: .trailing)
+            .contentShape(Rectangle())
+            .onTapGesture { vm.setSort(.size) }
+
+            HStack(spacing: 4) {
+                Text("Modified")
+                sortIndicator(for: .date)
+            }
+            .frame(width: 110, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { vm.setSort(.date) }
         }
-        .font(.caption)
+        .font(.system(size: 11, weight: .medium))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(Color(NSColor.controlBackgroundColor))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.45))
     }
 
     @ViewBuilder
     private func sortIndicator(for col: LocalPaneViewModel.SortColumn) -> some View {
         if vm.sortColumn == col {
             Image(systemName: vm.sortAscending ? "chevron.up" : "chevron.down")
-                .font(.system(size: 9))
+                .font(.system(size: 8.5, weight: .semibold))
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - Unpack Local File
+
+    private func unpackLocalFile(_ item: LocalItem) {
+        let fileURL = item.url
+        let currentDir = vm.currentURL
+        Task {
+            guard let data = try? Data(contentsOf: fileURL) else { return }
+            let info = await Task.detached(priority: .userInitiated) {
+                RGPackService.shared.inspect(data: data)
+            }.value
+
+            guard let info else {
+                appVM.presentError(RGPackError.executionFailed("\(item.name) is not a recognized Atari packed file or archive."))
+                return
+            }
+
+            if info.isArchive {
+                SavePanel.showDirectoryPicker(
+                    title: "Extract \(info.displayName) To…",
+                    initialDirectory: currentDir
+                ) { destDir in
+                    guard let destDir else { return }
+                    Task {
+                        do {
+                            try await Task.detached(priority: .userInitiated) {
+                                try RGPackService.shared.extractArchive(data: data, to: destDir)
+                            }.value
+                            vm.refresh()
+                        } catch {
+                            appVM.presentError(error)
+                        }
+                    }
+                }
+            } else if info.isUnpackableFile || info.kind == .picture {
+                do {
+                    let unpacked = try await Task.detached(priority: .userInitiated) {
+                        try RGPackService.shared.unpack(data: data, isExecutable: info.isExecutable)
+                    }.value
+                    SavePanel.showGenericSave(suggestedName: item.name, title: "Save Unpacked File (\(info.displayName))") { destURL in
+                        guard let destURL else { return }
+                        do {
+                            try unpacked.write(to: destURL)
+                            vm.refresh()
+                        } catch {
+                            appVM.presentError(error)
+                        }
+                    }
+                } catch {
+                    appVM.presentError(error)
+                }
+            } else {
+                appVM.presentError(RGPackError.executionFailed("\(info.displayName) requires a decryption key to unpack."))
+            }
         }
     }
 
@@ -434,22 +513,30 @@ struct SidebarRow: View {
     let isSelected: Bool
     let action: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: icon)
+                    .font(.system(size: 12))
                     .frame(width: 14)
                     .foregroundStyle(isSelected ? .white : .accentColor)
                 Text(label)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(isSelected ? .white : .primary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
+            )
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .onHover { isHovered = $0 }
     }
 }

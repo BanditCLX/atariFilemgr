@@ -10,6 +10,7 @@ final class DiskPaneViewModel: ObservableObject {
     // MARK: - Published state
 
     @Published var entries: [GEMDOSEntry] = []
+    @Published var compressionInfoByID: [UUID: AtariPackedInfo] = [:]
     @Published var selectedEntries: Set<GEMDOSEntry> = [] {
         didSet {
             updateSelectedEntryClusters()
@@ -27,6 +28,7 @@ final class DiskPaneViewModel: ObservableObject {
     // MARK: - Dependency
 
     private weak var appVM: AppViewModel?
+    private var compressionScanTask: Task<Void, Never>?
 
     enum SortColumn { case name, size, date, attr }
 
@@ -72,8 +74,10 @@ final class DiskPaneViewModel: ObservableObject {
     // MARK: - Refresh
 
     func refresh() {
+        compressionScanTask?.cancel()
         guard let fs else {
             entries = []
+            compressionInfoByID = [:]
             return
         }
         isLoading = true
@@ -85,11 +89,93 @@ final class DiskPaneViewModel: ObservableObject {
                 } else {
                     raw = try fs.listDirectory(cluster: currentCluster)
                 }
-                self.entries = sort(raw)
+                let sorted = sort(raw)
+                self.entries = sorted
+                self.compressionInfoByID = [:]
                 self.isLoading = false
+                self.scanCompressionFormats(for: sorted, in: fs)
             } catch {
                 self.errorMessage = error.localizedDescription
                 self.isLoading = false
+            }
+        }
+    }
+
+    private func scanCompressionFormats(for items: [GEMDOSEntry], in fs: GEMDOSFilesystem) {
+        compressionScanTask?.cancel()
+        compressionScanTask = Task {
+            // Read file payloads on MainActor (GEMDOSFilesystem is not Sendable) and inspect off-thread.
+            var filePayloads: [(UUID, Data)] = []
+            var dirEntries: [GEMDOSEntry] = []
+
+            for entry in items {
+                if Task.isCancelled { return }
+                if entry.isDirectory {
+                    dirEntries.append(entry)
+                } else if entry.fileSize > 0 && entry.fileSize <= 16 * 1024 * 1024 {
+                    if let data = try? fs.readFile(entry) {
+                        filePayloads.append((entry.id, data))
+                    }
+                }
+            }
+
+            let scannedFiles: [UUID: AtariPackedInfo] = await Task.detached(priority: .utility) {
+                var results: [UUID: AtariPackedInfo] = [:]
+                for (id, data) in filePayloads {
+                    if Task.isCancelled { break }
+                    if let info = RGPackService.shared.inspect(data: data),
+                       info.kind == .packer || info.kind == .protection || info.kind == .archive {
+                        results[id] = info
+                    }
+                }
+                return results
+            }.value
+
+            if Task.isCancelled { return }
+            self.compressionInfoByID = scannedFiles
+
+            // Second pass: scan subdirectories for packed/archive contents
+            for dir in dirEntries {
+                if Task.isCancelled { return }
+                guard let allFiles = try? fs.listAllFilesRecursively(inDirectoryCluster: dir.startCluster, currentPath: "") else {
+                    continue
+                }
+                var payloads: [(String, Data)] = []
+                for (path, fileEntry) in allFiles where fileEntry.fileSize > 0 && fileEntry.fileSize <= 16 * 1024 * 1024 {
+                    if let data = try? fs.readFile(fileEntry) {
+                        payloads.append((path, data))
+                    }
+                }
+                if payloads.isEmpty { continue }
+
+                let summary: [String] = await Task.detached(priority: .utility) {
+                    var found: [String] = []
+                    for (path, data) in payloads {
+                        if Task.isCancelled { break }
+                        if let info = RGPackService.shared.inspect(data: data),
+                           info.kind == .packer || info.kind == .protection || info.kind == .archive {
+                            found.append("\(path) (\(info.displayName))")
+                        }
+                    }
+                    return found
+                }.value
+
+                if Task.isCancelled { return }
+                if !summary.isEmpty {
+                    self.compressionInfoByID[dir.id] = AtariPackedInfo(
+                        id: "dir",
+                        family: "directory",
+                        version: nil,
+                        displayName: "Contains \(summary.count) packed item\(summary.count == 1 ? "" : "s")",
+                        shortBadge: "\(summary.count) PACKED",
+                        kind: .directorySummary,
+                        isExecutable: false,
+                        packedSize: nil,
+                        unpackedSize: nil,
+                        members: [],
+                        summaryItems: summary
+                    )
+                }
             }
         }
     }
@@ -301,13 +387,9 @@ final class DiskPaneViewModel: ObservableObject {
 
     private func getFileDataForExport(_ entry: GEMDOSEntry) throws -> Data {
         guard let fs else { throw NSError(domain: "AtariFileMgr", code: 1, userInfo: [NSLocalizedDescriptionKey: "No filesystem"]) }
-        var data = try fs.readFile(entry)
-        if let prefix = try? fs.readFilePrefix(entry, maxLength: 512),
-           let format = AtariCompressionDetector.detect(data: prefix),
-           format.name.contains("Pack-Ice") {
-            if let decompressed = SwiftPackIce.decompress(data: data) {
-                data = decompressed
-            }
+        let data = try fs.readFile(entry)
+        if let unpacked = RGPackService.shared.unpackIfPacked(data: data) {
+            return unpacked.data
         }
         return data
     }

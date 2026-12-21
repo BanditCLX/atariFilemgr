@@ -13,28 +13,18 @@ struct PhysicalLayoutInfoPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            headerBar
+            Divider()
+
             if let fs = fs {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        // OEM ID Section
-                        oemIDSection(fs: fs)
-                        
-                        Divider()
-
-                        // Disk parameters
+                    VStack(alignment: .leading, spacing: 12) {
                         diskParametersSection(fs: fs)
-
-                        Divider()
-
-                        // Space Utilized Section
+                        oemAndBootSection(fs: fs)
                         spaceUtilizedSection(fs: fs)
-
-                        Divider()
-
-                        // Cluster Allocation Map
                         clusterMapSection(fs: fs)
                     }
-                    .padding()
+                    .padding(12)
                 }
             } else {
                 emptyState
@@ -53,130 +43,118 @@ struct PhysicalLayoutInfoPane: View {
         }
     }
 
+    // MARK: - Header bar
+
+    private var headerBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+            Text("Disk Inspector")
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+            Spacer()
+            if let img = appVM.openDiskImage {
+                Text(img.formatName)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(.bar)
+    }
+
     // MARK: - Subviews
 
     private var emptyState: some View {
-        VStack {
-            Spacer()
+        VStack(spacing: 8) {
             Image(systemName: "info.circle")
-                .font(.system(size: 32))
+                .font(.system(size: 28))
                 .foregroundStyle(.tertiary)
-                .padding(.bottom, 8)
-            Text("No disk loaded")
+            Text("No Disk Loaded")
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
-            Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func oemIDSection(fs: GEMDOSFilesystem) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("OEM ID")
-                .font(.headline)
-            HStack(spacing: 8) {
-                Text("=")
-                    .font(.system(.body, design: .monospaced))
-                TextField("", text: $oemIDInput)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 120)
-                    .onChange(of: oemIDInput) { newValue in
-                        oemIDInput = String(newValue.prefix(8))
-                    }
-                
-                Button("SET") {
-                    vm.setOEMName(oemIDInput)
+    private func diskParametersSection(fs: GEMDOSFilesystem) -> some View {
+        InspectorCard(title: "Image & Geometry") {
+            Text(appVM.diskSourceURL?.lastPathComponent ?? "New Disk")
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                GridRow {
+                    ParameterCell(label: "Logical Cap", value: formatBytes(fs.bootSector.totalSectors * 512))
+                    ParameterCell(label: "Physical Size", value: formatBytes(fs.totalBytes))
                 }
-                .buttonStyle(.bordered)
+                GridRow {
+                    ParameterCell(label: "Sect / Cluster", value: "\(fs.bootSector.sectorsPerCluster)")
+                    ParameterCell(label: "Bytes / Sector", value: "\(fs.bootSector.bytesPerSector)")
+                }
+                GridRow {
+                    ParameterCell(label: "Sect / FAT", value: "\(fs.bootSector.sectorsPerFAT)")
+                    ParameterCell(label: "FAT Copies", value: "\(fs.bootSector.fatCount)")
+                }
+                if let geo = appVM.openDiskImage?.geometry {
+                    GridRow {
+                        ParameterCell(label: "Tracks / Sides", value: "\(geo.tracks) / \(geo.sides)")
+                        ParameterCell(label: "Sect / Track", value: "\(geo.sectorsPerTrack) (\(geo.totalSectors) total)")
+                    }
+                }
             }
         }
     }
 
-    private func diskParametersSection(fs: GEMDOSFilesystem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("IMAGE:")
-                .font(.caption).bold().foregroundStyle(.secondary)
-            Text(appVM.diskSourceURL?.lastPathComponent ?? "New Disk")
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .lineLimit(1)
-            
-            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 6) {
-                GridRow {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("BPB LOGICAL CAP:").font(.caption2).foregroundStyle(.secondary)
-                        Text(formatBytes(fs.bootSector.totalSectors * 512)).font(.system(size: 11, design: .monospaced))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("PHYSICAL BUFFER:").font(.caption2).foregroundStyle(.secondary)
-                        Text(formatBytes(fs.totalBytes)).font(.system(size: 11, design: .monospaced))
-                    }
-                }
-                GridRow {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("SECT/CLUS:").font(.caption2).foregroundStyle(.secondary)
-                        Text("\(fs.bootSector.sectorsPerCluster)").font(.system(size: 11, design: .monospaced))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("BYTES/SECT:").font(.caption2).foregroundStyle(.secondary)
-                        Text("\(fs.bootSector.bytesPerSector)").font(.system(size: 11, design: .monospaced))
-                    }
-                }
-                GridRow {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("SECT/FAT:").font(.caption2).foregroundStyle(.secondary)
-                        Text("\(fs.bootSector.sectorsPerFAT)").font(.system(size: 11, design: .monospaced))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("FAT COPIES:").font(.caption2).foregroundStyle(.secondary)
-                        Text("\(fs.bootSector.fatCount)").font(.system(size: 11, design: .monospaced))
-                    }
-                }
-                if let geo = appVM.openDiskImage?.geometry {
-                    GridRow {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("TRACKS:").font(.caption2).foregroundStyle(.secondary)
-                            Text("\(geo.tracks)").font(.system(size: 11, design: .monospaced))
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("SIDES:").font(.caption2).foregroundStyle(.secondary)
-                            Text("\(geo.sides)").font(.system(size: 11, design: .monospaced))
-                        }
-                    }
-                    GridRow {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("SECTORS/TRACK:").font(.caption2).foregroundStyle(.secondary)
-                            Text("\(geo.sectorsPerTrack)").font(.system(size: 11, design: .monospaced))
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("TOTAL SECTORS:").font(.caption2).foregroundStyle(.secondary)
-                            Text("\(geo.totalSectors)").font(.system(size: 11, design: .monospaced))
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-
-            Divider()
-
-            Text("CODE FOUND: \(fs.bootSector.hasBootCode ? "YES" : "NO"), BOOTABLE: \(fs.bootSector.isBootable ? "YES" : "NO")")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .padding(.vertical, 2)
-            
+    private func oemAndBootSection(fs: GEMDOSFilesystem) -> some View {
+        InspectorCard(title: "Boot Sector & OEM") {
             HStack(spacing: 8) {
-                Button("MAKE BOOTABLE") {
+                Text("OEM ID")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField("ATARI", text: $oemIDInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(maxWidth: 110)
+                    .onChange(of: oemIDInput) { newValue in
+                        oemIDInput = String(newValue.prefix(8))
+                    }
+                Button("Set") {
+                    vm.setOEMName(oemIDInput)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 8) {
+                StatusDotPill(label: "Boot Code", active: fs.bootSector.hasBootCode)
+                StatusDotPill(label: "Bootable", active: fs.bootSector.isBootable)
+            }
+
+            HStack(spacing: 6) {
+                Button("Make Bootable") {
                     vm.makeBootable()
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(fs.bootSector.isBootable)
-                
-                Button("VIEW BOOT") {
+
+                Button("View Boot") {
                     appVM.viewHex(name: "BOOTSECTOR.BIN", data: fs.bootSector.rawData)
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
 
-                Button("BOOT DISK") {
+                Button("Install Boot") {
                     vm.installStandardBootCode()
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
     }
@@ -192,78 +170,83 @@ struct PhysicalLayoutInfoPane: View {
         let totalKB = total * clusterSizeKB
         let freeKB = free * clusterSizeKB
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return InspectorCard(title: "Storage Utilization") {
             HStack {
-                Text("Floppy Space Utilized:")
-                    .font(.caption).bold()
+                Text("\(usedKB) KB used of \(totalKB) KB")
+                    .font(.system(size: 11, weight: .medium))
                 Spacer()
                 Text(String(format: "%.1f%%", percentage))
-                    .font(.caption).bold()
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
 
             ProgressView(value: percentage, total: 100.0)
                 .progressViewStyle(.linear)
 
             HStack {
-                Text("\(used) / \(total) clusters used (\(usedKB) KB / \(totalKB) KB)")
-                    .font(.caption2).foregroundStyle(.secondary)
+                Text("\(used) / \(total) clusters")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
                 Spacer()
-                Text("\(free) Free (\(freeKB) KB)")
-                    .font(.caption2).foregroundStyle(.secondary)
+                Text("\(free) free (\(freeKB) KB)")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
             }
         }
     }
 
     private func clusterMapSection(fs: GEMDOSFilesystem) -> some View {
         let isHoverActive = vm.hoveredEntry != nil
-        return ClusterAllocationMapView(
-            totalClusters: Int(fs.bootSector.clusterCount),
-            selectedEntryClusters: isHoverActive ? [] : vm.selectedEntryClusters,
-            fs: fs,
-            onHoverCluster: { cluster, isHovering in
-                if isHovering {
-                    if !vm.selectedEntries.isEmpty {
-                        vm.selectedEntries.removeAll()
-                    }
-                    if let result = vm.findEntry(forCluster: cluster) {
-                        vm.hoveredEntry = result.entry
+        return InspectorCard {
+            ClusterAllocationMapView(
+                totalClusters: Int(fs.bootSector.clusterCount),
+                selectedEntryClusters: isHoverActive ? [] : vm.selectedEntryClusters,
+                fs: fs,
+                onHoverCluster: { cluster, isHovering in
+                    if isHovering {
+                        if !vm.selectedEntries.isEmpty {
+                            vm.selectedEntries.removeAll()
+                        }
+                        if let result = vm.findEntry(forCluster: cluster) {
+                            vm.hoveredEntry = result.entry
+                        } else {
+                            vm.hoveredEntry = nil
+                        }
                     } else {
                         vm.hoveredEntry = nil
                     }
-                } else {
-                    vm.hoveredEntry = nil
+                },
+                onHoverMap: {
+                    if !vm.selectedEntries.isEmpty {
+                        vm.selectedEntries.removeAll()
+                    }
+                },
+                onTapCluster: { cluster in
+                    vm.openClusterFileInHexEditor(cluster: cluster)
+                },
+                hoverTextProvider: { cluster in
+                    let fatVal = fs.getFatEntry(for: cluster)
+                    if fatVal == 0x000 {
+                        return "Clust \(cluster): Free"
+                    } else if fatVal == 0xFF7 {
+                        return "Clust \(cluster): Bad"
+                    }
+                    if let result = vm.findEntry(forCluster: cluster) {
+                        let status = result.isDeleted ? "Deleted" : (result.entry.isDirectory ? "Directory" : "Allocated")
+                        let sizeStr = result.entry.isDirectory ? "" : " (\(result.entry.sizeString))"
+                        return "Clust \(cluster): \(result.entry.displayName)\(sizeStr) · \(status)"
+                    }
+                    return "Clust \(cluster): Allocated"
+                },
+                clustersForClusterOwner: { cluster in
+                    if let result = vm.findEntry(forCluster: cluster) {
+                        let chain = fs.getClusterChain(for: result.entry, isDeleted: result.isDeleted)
+                        return Set(chain)
+                    }
+                    return []
                 }
-            },
-            onHoverMap: {
-                if !vm.selectedEntries.isEmpty {
-                    vm.selectedEntries.removeAll()
-                }
-            },
-            onTapCluster: { cluster in
-                vm.openClusterFileInHexEditor(cluster: cluster)
-            },
-            hoverTextProvider: { cluster in
-                let fatVal = fs.getFatEntry(for: cluster)
-                if fatVal == 0x000 {
-                    return "Clust \(cluster): Free"
-                } else if fatVal == 0xFF7 {
-                    return "Clust \(cluster): Bad"
-                }
-                if let result = vm.findEntry(forCluster: cluster) {
-                    let status = result.isDeleted ? "Deleted" : (result.entry.isDirectory ? "Directory" : "Allocated")
-                    let sizeStr = result.entry.isDirectory ? "" : " (\(result.entry.sizeString))"
-                    return "Clust \(cluster): \(result.entry.displayName)\(sizeStr) · \(status)"
-                }
-                return "Clust \(cluster): Allocated"
-            },
-            clustersForClusterOwner: { cluster in
-                if let result = vm.findEntry(forCluster: cluster) {
-                    let chain = fs.getClusterChain(for: result.entry, isDeleted: result.isDeleted)
-                    return Set(chain)
-                }
-                return []
-            }
-        ).equatable()
+            ).equatable()
+        }
     }
 
     // MARK: - Helpers
@@ -304,19 +287,23 @@ struct ClusterAllocationMapView: View, Equatable {
             return clustersForClusterOwner(UInt16(hc))
         }()
         
-        return VStack(alignment: .leading, spacing: 2) {
-            Text("CLUSTER ALLOCATION MAP")
-                .font(.caption).bold()
-            
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Cluster Allocation Map")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+
             Text(hoverText)
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(height: 16, alignment: .leading)
-                .padding(.bottom, 6)
+                .frame(height: 15, alignment: .leading)
+                .padding(.bottom, 4)
 
             let columns = Array(repeating: GridItem(.flexible(minimum: 2, maximum: 15), spacing: 1.5), count: 36)
-            
+
             LazyVGrid(columns: columns, spacing: 1.5) {
                 ForEach(0..<totalClusters, id: \.self) { index in
                     let cluster = UInt16(index + 2)
@@ -326,20 +313,20 @@ struct ClusterAllocationMapView: View, Equatable {
                     let isSelected = selectedEntryClusters.contains(cluster)
                     let isHoveredOwner = hoveredChain.contains(cluster)
                     let isHighlighted = isSelected || isHoveredOwner
-                    
+
                     let cellColor: Color = {
                         if isHighlighted { return Color.accentColor }
                         if isBad { return Color.red }
                         if isFree { return Color.gray.opacity(0.12) }
                         return Color.gray.opacity(0.55)
                     }()
-                    
+
                     let strokeColor: Color = {
                         if isHighlighted { return Color.accentColor }
                         if isBad { return Color.red }
                         return Color(NSColor.textColor).opacity(0.18)
                     }()
-                    
+
                     RoundedRectangle(cornerRadius: 1.0)
                         .fill(cellColor)
                         .overlay(
@@ -363,6 +350,14 @@ struct ClusterAllocationMapView: View, Equatable {
                 }
             }
             .id(selectedEntryClusters) // Forces immediate redraw when selection changes
+
+            HStack(spacing: 10) {
+                ClusterLegendDot(color: .gray.opacity(0.55), label: "Used")
+                ClusterLegendDot(color: .accentColor, label: "Selected")
+                ClusterLegendDot(color: .gray.opacity(0.18), label: "Free")
+                ClusterLegendDot(color: .red, label: "Bad")
+            }
+            .padding(.top, 6)
         }
         .onHover { isHovering in
             if isHovering {
@@ -372,7 +367,62 @@ struct ClusterAllocationMapView: View, Equatable {
     }
 
     private var hoverText: String {
-        guard let clusterNum = hoveredCluster else { return "Hover cell" }
+        guard let clusterNum = hoveredCluster else { return "Hover a cluster to inspect" }
         return hoverTextProvider(UInt16(clusterNum))
+    }
+}
+
+// MARK: - Inspector Helpers
+
+private struct ParameterCell: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 11, design: .monospaced))
+        }
+    }
+}
+
+private struct StatusDotPill: View {
+    let label: String
+    let active: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(active ? Color.green : Color.secondary.opacity(0.4))
+                .frame(width: 6, height: 6)
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(active ? .primary : .secondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+    }
+}
+
+private struct ClusterLegendDot: View {
+    let color: Color
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(color)
+                .frame(width: 7, height: 7)
+            Text(label)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+        }
     }
 }

@@ -7,10 +7,13 @@ struct LocalFileRowView: View {
     let item: LocalItem
     let isSelected: Bool
 
+    @State private var isHovered = false
+
     var body: some View {
         HStack(spacing: 8) {
             // Icon
             Image(systemName: item.systemImage)
+                .font(.system(size: 13))
                 .frame(width: 16)
                 .foregroundStyle(item.isDirectory ? .yellow : .blue)
 
@@ -24,7 +27,7 @@ struct LocalFileRowView: View {
             Text(item.sizeString)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
-                .frame(width: 70, alignment: .trailing)
+                .frame(width: 72, alignment: .trailing)
 
             // Date
             Text(item.dateString)
@@ -33,11 +36,12 @@ struct LocalFileRowView: View {
                 .frame(width: 110, alignment: .leading)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(
-            isSelected
-            ? Color.accentColor.opacity(0.2)
-            : Color.clear
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(isSelected ? Color.accentColor.opacity(0.20) : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
+                .padding(.horizontal, 4)
         )
+        .onHover { isHovered = $0 }
     }
 }

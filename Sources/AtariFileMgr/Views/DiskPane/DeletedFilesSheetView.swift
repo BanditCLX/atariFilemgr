@@ -29,54 +29,30 @@ struct DeletedFilesSheetView: View {
             // File List
             VStack(spacing: 0) {
                 // Table header
-                HStack(spacing: 0) {
+                HStack(spacing: 8) {
                     Text("Name")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                         .frame(width: 140, alignment: .leading)
-                    
-                    Divider().frame(height: 16)
-                    
+
                     Text("Original Path")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                    
-                    Divider().frame(height: 16)
-                    
+
                     Text("Size")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                         .frame(width: 80, alignment: .trailing)
-                        .padding(.horizontal, 8)
-                    
-                    Divider().frame(height: 16)
-                    
-                    Text("Start Cluster")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 80, alignment: .center)
-                        .padding(.horizontal, 8)
-                    
-                    Divider().frame(height: 16)
-                    
+
+                    Text("Cluster")
+                        .frame(width: 72, alignment: .center)
+
                     Text("Date Modified")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                         .frame(width: 110, alignment: .leading)
-                        .padding(.horizontal, 8)
-                    
-                    Divider().frame(height: 16)
-                    
+
                     Text("Action")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 60, alignment: .center)
+                        .frame(width: 54, alignment: .center)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color(NSColor.controlBackgroundColor))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
 
                 Divider()
 
@@ -101,17 +77,17 @@ struct DeletedFilesSheetView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 0) {
+                        LazyVStack(spacing: 2) {
                             ForEach(vm.deletedFiles, id: \.entry.id) { path, entry in
-                                HStack(spacing: 0) {
+                                HStack(spacing: 8) {
                                     // Icon and Name
                                     HStack(spacing: 6) {
                                         Image(systemName: fileIcon(for: entry.name83.ext))
-                                            .font(.system(size: 11))
+                                            .font(.system(size: 12))
                                             .foregroundStyle(.cyan)
                                             .frame(width: 16)
                                         Text(entry.displayName)
-                                            .font(.system(size: 11, design: .monospaced))
+                                            .font(.system(size: 11.5, design: .monospaced))
                                             .lineLimit(1)
                                     }
                                     .frame(width: 140, alignment: .leading)
@@ -121,7 +97,6 @@ struct DeletedFilesSheetView: View {
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, 8)
                                         .lineLimit(1)
 
                                     // Size
@@ -129,47 +104,40 @@ struct DeletedFilesSheetView: View {
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                         .frame(width: 80, alignment: .trailing)
-                                        .padding(.horizontal, 8)
 
                                     // Start Cluster
                                     Text("\(entry.startCluster)")
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(.secondary)
-                                        .frame(width: 80, alignment: .center)
-                                        .padding(.horizontal, 8)
+                                        .frame(width: 72, alignment: .center)
 
                                     // Date
                                     Text(entry.dateString)
                                         .font(.system(size: 11))
                                         .foregroundStyle(.secondary)
                                         .frame(width: 110, alignment: .leading)
-                                        .padding(.horizontal, 8)
 
                                     // Action
-                                    Button {
+                                    HoverIconButton(icon: "square.and.arrow.down", tooltip: "Recover and Download File") {
                                         vm.recoverFile(entry, suggestedName: entry.displayName)
-                                    } label: {
-                                        Image(systemName: "square.and.arrow.down")
-                                            .font(.system(size: 12))
                                     }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(.blue)
-                                    .frame(width: 60, alignment: .center)
-                                    .help("Recover and Download File")
+                                    .frame(width: 54, alignment: .center)
                                 }
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
-                                .background(Color.clear)
-                                
-                                Divider()
                             }
                         }
+                        .padding(.vertical, 4)
                     }
                     .frame(maxHeight: .infinity)
                 }
             }
-            .border(Color(NSColor.separatorColor))
-            .background(Color(NSColor.textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color(NSColor.separatorColor).opacity(0.45), lineWidth: 1)
+            )
+            .background(Color(NSColor.textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .frame(height: 300)
             .padding(.bottom, 16)
 

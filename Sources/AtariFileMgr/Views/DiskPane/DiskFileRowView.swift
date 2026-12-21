@@ -32,8 +32,9 @@ struct DiskFileRowView: View {
     let entry: GEMDOSEntry
     let isSelected: Bool
     let isHovered: Bool
-    let compressionFormat: CompressionFormat?
+    let packedInfo: AtariPackedInfo?
     let onExtract: (() -> Void)?
+    let onExportRaw: (() -> Void)?
 
     /// Called when macOS URLs are dropped onto this folder
     var onURLDrop: (([URL]) -> Void)?
@@ -42,6 +43,7 @@ struct DiskFileRowView: View {
 
     @State private var isURLTargeted   = false
     @State private var isEntryTargeted = false
+    @State private var isRowHovered    = false
     @State private var showCompressionPopover = false
     @State private var isHoveringAnchor = false
     @State private var isHoveringPopover = false
@@ -51,6 +53,7 @@ struct DiskFileRowView: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: iconName)
+                .font(.system(size: 13))
                 .frame(width: 16)
                 .foregroundStyle(iconColor)
 
@@ -58,12 +61,10 @@ struct DiskFileRowView: View {
                 Text(entry.displayName)
                     .font(.system(size: 12, design: .monospaced))
                     .lineLimit(1)
-                
-                if let format = compressionFormat {
-                    Image(systemName: "doc.zipper")
-                        .font(.system(size: 11))
-                        .foregroundColor(.orange)
-                        .help(format.name)
+
+                if let info = packedInfo {
+                    FormatBadgePill(info: info)
+                        .help(info.displayName)
                         .onTapGesture {
                             showCompressionPopover = true
                         }
@@ -72,7 +73,7 @@ struct DiskFileRowView: View {
                             if hovering {
                                 showCompressionPopover = true
                             } else {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
                                     if !isHoveringAnchor && !isHoveringPopover {
                                         showCompressionPopover = false
                                     }
@@ -80,53 +81,17 @@ struct DiskFileRowView: View {
                             }
                         }
                         .popover(isPresented: $showCompressionPopover, arrowEdge: .top) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(format.name)
-                                    .font(.system(size: 12, weight: .bold))
-                                
-                                if !format.filesInside.isEmpty {
-                                    Text("Archive contains:")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundColor(.secondary)
-                                    ScrollView {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            ForEach(format.filesInside, id: \.self) { file in
-                                                Text("• \(file)")
-                                                    .font(.system(size: 10, design: .monospaced))
+                            packedInfoPopover(info: info)
+                                .onHover { hovering in
+                                    isHoveringPopover = hovering
+                                    if !hovering {
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                                            if !isHoveringAnchor && !isHoveringPopover {
+                                                showCompressionPopover = false
                                             }
                                         }
                                     }
-                                    .frame(maxHeight: 120)
                                 }
-                                
-                                if !entry.isDirectory {
-                                    Divider()
-                                    
-                                    Button(action: {
-                                        showCompressionPopover = false
-                                        onExtract?()
-                                    }) {
-                                        HStack {
-                                            Image(systemName: "square.and.arrow.down")
-                                            Text(format.name.contains("Pack-Ice") ? "Extract File..." : "Download File...")
-                                        }
-                                        .font(.system(size: 11))
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                }
-                            }
-                            .padding(10)
-                            .frame(width: 220)
-                            .onHover { hovering in
-                                isHoveringPopover = hovering
-                                if !hovering {
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                        if !isHoveringAnchor && !isHoveringPopover {
-                                            showCompressionPopover = false
-                                        }
-                                    }
-                                }
-                            }
                         }
                 }
             }
@@ -148,8 +113,13 @@ struct DiskFileRowView: View {
                 .frame(width: 110, alignment: .leading)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(rowBackground)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(rowBackgroundColor)
+                .padding(.horizontal, 4)
+        )
+        .onHover { isRowHovered = $0 }
         // ── Drop: macOS files via NSItemProvider (more reliable than .dropDestination) ──
         .onDrop(of: [.fileURL, .url], isTargeted: entry.isDirectory ? $isURLTargeted : .constant(false)) { providers in
             guard entry.isDirectory, let onURLDrop else { return false }
@@ -225,7 +195,8 @@ struct DiskFileRowView: View {
         case "neo", "pi1", "pi2", "pi3",
              "pc1", "pc2", "pc3":        return "photo"
         case "mod", "snd", "ym":         return "waveform"
-        case "arc", "zip", "lzh":        return "archivebox"
+        case "arc", "zip", "lzh", "lha", "zoo", "arj", "pak":
+            return "archivebox"
         case "bas":                       return "terminal"
         default:                          return "doc"
         }
@@ -243,16 +214,106 @@ struct DiskFileRowView: View {
         ].joined()
     }
 
-    @ViewBuilder
-    private var rowBackground: some View {
+    private var rowBackgroundColor: Color {
         if isAnyTarget {
-            Color.accentColor.opacity(0.15)
+            return Color.accentColor.opacity(0.16)
         } else if isSelected {
-            Color.accentColor.opacity(0.2)
+            return Color.accentColor.opacity(0.20)
         } else if isHovered {
-            Color.accentColor.opacity(0.15)
+            return Color.accentColor.opacity(0.15)
+        } else if isRowHovered {
+            return Color.primary.opacity(0.05)
         } else {
-            Color.clear
+            return Color.clear
         }
+    }
+
+    @ViewBuilder
+    private func packedInfoPopover(info: AtariPackedInfo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(info.displayName)
+                    .font(.system(size: 12, weight: .semibold))
+                if info.isExecutable {
+                    Text("PRG")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+            }
+
+            if let ratio = info.compressionRatioText {
+                Text("Size: \(ratio)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            if !info.members.isEmpty {
+                Text("\(info.members.count) item\(info.members.count == 1 ? "" : "s") inside:")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(info.members, id: \.self) { member in
+                            HStack(spacing: 6) {
+                                Text(member.name)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .lineLimit(1)
+                                Spacer()
+                                if let sz = member.uncompressedSize {
+                                    Text(AtariPackedInfo.formatBytes(sz))
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 130)
+            } else if !info.summaryItems.isEmpty {
+                Text("Packed files in folder:")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(info.summaryItems, id: \.self) { item in
+                            Text("• \(item)")
+                                .font(.system(size: 10, design: .monospaced))
+                        }
+                    }
+                }
+                .frame(maxHeight: 130)
+            }
+
+            if !entry.isDirectory {
+                Divider()
+
+                HStack(spacing: 8) {
+                    if info.isArchive || info.isUnpackableFile {
+                        Button {
+                            showCompressionPopover = false
+                            onExtract?()
+                        } label: {
+                            Label(info.isArchive ? "Extract Archive…" : "Unpack & Save…", systemImage: "square.and.arrow.down")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+
+                    Button {
+                        showCompressionPopover = false
+                        onExportRaw?()
+                    } label: {
+                        Text("Save Raw…")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 260)
     }
 }

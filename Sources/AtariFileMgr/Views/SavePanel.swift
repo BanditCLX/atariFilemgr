@@ -136,6 +136,34 @@ enum SavePanel {
             }
         }
     }
+
+    /// Opens a modal NSOpenPanel configured to pick or create a destination folder (for archive extraction).
+    @MainActor
+    static func showDirectoryPicker(
+        title: String = "Select Destination Folder",
+        prompt: String = "Extract Here",
+        initialDirectory: URL? = nil,
+        completion: @escaping (URL?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.prompt = prompt
+        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = initialDirectory
+
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window) { response in
+                completion(response == .OK ? panel.url : nil)
+            }
+        } else {
+            panel.begin { response in
+                completion(response == .OK ? panel.url : nil)
+            }
+        }
+    }
 }
 
 // MARK: - FormatSelectorTarget
@@ -182,6 +210,34 @@ enum OpenPanel {
         if let stx = UTType(filenameExtension: "stx") { types.append(stx) }
         if types.isEmpty { types = [.data] }
         panel.allowedContentTypes = types
+
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window) { response in
+                completion(response == .OK ? panel.url : nil)
+            }
+        } else {
+            panel.begin { response in
+                completion(response == .OK ? panel.url : nil)
+            }
+        }
+    }
+
+    /// Opens a modal NSOpenPanel configured to pick or create a destination folder (for archive extraction).
+    @MainActor
+    static func showDirectoryPicker(
+        title: String = "Select Destination Folder",
+        prompt: String = "Extract Here",
+        initialDirectory: URL? = nil,
+        completion: @escaping (URL?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.prompt = prompt
+        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = initialDirectory
 
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window) { response in
