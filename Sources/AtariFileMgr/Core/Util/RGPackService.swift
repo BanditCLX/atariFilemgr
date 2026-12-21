@@ -230,6 +230,30 @@ public final class RGPackService: @unchecked Sendable {
         }
 
         guard !family.isEmpty || !id.isEmpty else { return nil }
+
+        // Filter out heuristic-only false positives (e.g. headerless Shrink 1.0 matching arbitrary binary files)
+        if !(family == "rg" && version == "crypt") {
+            let idResult = runProcess(
+                executableURL: exeURL,
+                arguments: ["-q", "inspect", inputURL.path, "--identify", "--json"],
+                captureStdout: true,
+                stderrURL: nil
+            )
+            if idResult.exitCode == 0,
+               let idOut = idResult.stdout,
+               let candidates = try? JSONSerialization.jsonObject(with: idOut) as? [[String: Any]],
+               !candidates.isEmpty {
+                let hasNonHeuristicMatch = candidates.contains { cand in
+                    let candFamily = (cand["family"] as? String ?? "").lowercased()
+                    let confidence = cand["confidence"] as? String ?? ""
+                    return candFamily == family && confidence.caseInsensitiveCompare("Heuristic") != .orderedSame
+                }
+                if !hasNonHeuristicMatch {
+                    return nil
+                }
+            }
+        }
+
         let (displayName, badge) = Self.formatMetadata(id: id, family: family, version: version, rawName: nil)
         return AtariPackedInfo(
             id: id,
@@ -483,6 +507,7 @@ public final class RGPackService: @unchecked Sendable {
             "thunder": ("Thunder Packer", "THND"),
             "mega": ("Mega Packer", "MEGA"),
             "propack": ("Pro-Pack", "PROP"),
+            "shrink": ("Shrink", "SHRINK"),
             "shrinkler": ("Shrinkler", "SHRK"),
             "aplib": ("aPLib", "APL"),
             "zx0": ("ZX0", "ZX0"),
@@ -497,7 +522,7 @@ public final class RGPackService: @unchecked Sendable {
         }
 
         let cleanFamily = family.replacingOccurrences(of: "_", with: " ").capitalized
-        let short = String(family.replacingOccurrences(of: "_", with: "").uppercased().prefix(5))
+        let short = String(family.replacingOccurrences(of: "_", with: "").uppercased().prefix(6))
         return ("\(cleanFamily)\(verSuffix)", short.isEmpty ? "PACK" : short)
     }
 }
