@@ -24,6 +24,7 @@ struct AtariSTImageViewerSheet: View {
     @State private var textContents: String = ""
     @State private var textTheme: TextTheme = .greenScreen
     @State private var textFormat: TextFormat = .rawText
+    @State private var didManuallyChooseTextFormat = false
     @State private var rawTextCache: String = ""
     @State private var asciiCleanedCache: String = ""
     @State private var findStringsCache: String = ""
@@ -250,14 +251,23 @@ struct AtariSTImageViewerSheet: View {
     }
 
     private var textCanvas: some View {
-        VStack(spacing: 0) {
-            // Text View Format Selector
+        let manualFormatBinding = Binding<TextFormat>(
+            get: { textFormat },
+            set: { newValue in
+                didManuallyChooseTextFormat = true
+                textFormat = newValue
+                updateDisplayedText()
+            }
+        )
+
+        return VStack(spacing: 0) {
+            // Text View Format Selector (native chrome so segmented buttons are always legible)
             HStack(spacing: 10) {
                 Text("Format")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(textTheme.textColor.opacity(0.75))
+                    .foregroundStyle(.secondary)
 
-                Picker("", selection: $textFormat) {
+                Picker("", selection: manualFormatBinding) {
                     ForEach(TextFormat.allCases) { format in
                         Text(format.rawValue).tag(format)
                     }
@@ -265,18 +275,14 @@ struct AtariSTImageViewerSheet: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 240)
-                .onChange(of: textFormat) { _ in
-                    updateDisplayedText()
-                }
 
                 Spacer()
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(textTheme.backgroundColor)
+            .background(Color(NSColor.controlBackgroundColor))
 
             Divider()
-                .background(textTheme.textColor.opacity(0.2))
 
             // Scrollable text content
             ScrollView([.horizontal, .vertical]) {
@@ -501,6 +507,10 @@ struct AtariSTImageViewerSheet: View {
         self.asciiCleanedCache = asciiCleaned(data: targetData)
         self.findStringsCache = findStrings(data: targetData)
 
+        if !didManuallyChooseTextFormat {
+            self.textFormat = isBin ? .asciiCleaned : .rawText
+        }
+
         updateDisplayedText()
     }
     
@@ -543,13 +553,22 @@ struct AtariSTImageViewerSheet: View {
     private func asciiCleaned(data: Data) -> String {
         var scalars = [UnicodeScalar]()
         scalars.reserveCapacity(data.count)
-        
-        for byte in data {
-            if (byte >= 32 && byte <= 126) || byte == 9 || byte == 10 || byte == 13 {
+
+        var i = 0
+        while i < data.count {
+            let byte = data[i]
+            if byte == 13 {
+                // Normalize CR or CRLF to LF so Atari ST ASCII art aligns cleanly
+                scalars.append("\n")
+                if i + 1 < data.count && data[i + 1] == 10 {
+                    i += 1
+                }
+            } else if (byte >= 32 && byte <= 126) || byte == 9 || byte == 10 {
                 scalars.append(UnicodeScalar(byte))
             }
+            i += 1
         }
-        
+
         return String(String.UnicodeScalarView(scalars))
     }
     
